@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -33,93 +34,254 @@ namespace ImgCon
             System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
             System.Windows.Forms.Application.Run(new MainForm(args));
         }
-    }
 
-    internal class DoubleBufferedPanel : Panel
-    {
-        public DoubleBufferedPanel()
+        internal static void ApplyTitleBar(IntPtr handle, bool dark)
         {
-            DoubleBuffered = true;
-            ResizeRedraw = true;
+            if (handle == IntPtr.Zero) return;
+            try
+            {
+                int v = dark ? 1 : 0;
+                if (DwmSetWindowAttribute(handle, 20, ref v, sizeof(int)) != 0)
+                    DwmSetWindowAttribute(handle, 19, ref v, sizeof(int));
+            }
+            catch { }
         }
-    }
 
-    internal class DoubleBufferedTableLayoutPanel : TableLayoutPanel
-    {
-        public DoubleBufferedTableLayoutPanel()
+        internal static void ApplyScrollbar(IntPtr handle, bool dark)
         {
-            DoubleBuffered = true;
-            ResizeRedraw = true;
+            if (handle == IntPtr.Zero) return;
+            try { SetWindowTheme(handle, dark ? "DarkMode_Explorer" : "Explorer", null); } catch { }
         }
     }
 
     internal class ThemedButton : Button
     {
         public bool DarkModeEnabled;
+        public bool IsAccent;
+        private bool hovered;
 
         public ThemedButton()
         {
             DoubleBuffered = true;
+            FlatStyle = FlatStyle.Flat;
+            UseVisualStyleBackColor = false;
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            hovered = true;
+            if (IsAccent) Invalidate();
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            hovered = false;
+            if (IsAccent) Invalidate();
+            base.OnMouseLeave(e);
         }
 
         protected override void OnPaint(PaintEventArgs pevent)
         {
-            if (DarkModeEnabled && !Enabled)
+            if (IsAccent && Enabled)
             {
-                pevent.Graphics.Clear(System.Drawing.Color.FromArgb(40, 40, 45));
-                using (var pen = new System.Drawing.Pen(System.Drawing.Color.FromArgb(66, 66, 74)))
-                {
+                var bg = DarkModeEnabled
+                    ? (hovered ? System.Drawing.Color.FromArgb(48, 118, 210) : System.Drawing.Color.FromArgb(37, 99, 185))
+                    : (hovered ? System.Drawing.Color.FromArgb(0, 92, 174) : System.Drawing.Color.FromArgb(0, 103, 192));
+                var border = DarkModeEnabled
+                    ? System.Drawing.Color.FromArgb(72, 140, 230)
+                    : System.Drawing.Color.FromArgb(0, 84, 160);
+
+                pevent.Graphics.Clear(bg);
+                using (var pen = new System.Drawing.Pen(border))
                     pevent.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-                }
                 TextRenderer.DrawText(
-                    pevent.Graphics,
-                    Text,
-                    Font,
-                    ClientRectangle,
-                    System.Drawing.Color.FromArgb(132, 132, 144),
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine
-                );
+                    pevent.Graphics, Text, Font, ClientRectangle, System.Drawing.Color.White,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
                 return;
             }
+
+            if (!Enabled)
+            {
+                var bg = DarkModeEnabled ? System.Drawing.Color.FromArgb(38, 38, 42) : System.Drawing.Color.FromArgb(240, 240, 240);
+                var border = DarkModeEnabled ? System.Drawing.Color.FromArgb(62, 62, 70) : System.Drawing.Color.FromArgb(204, 204, 204);
+                var fg = DarkModeEnabled ? System.Drawing.Color.FromArgb(124, 124, 134) : System.Drawing.Color.FromArgb(148, 148, 148);
+                pevent.Graphics.Clear(bg);
+                using (var pen = new System.Drawing.Pen(border))
+                    pevent.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+                TextRenderer.DrawText(
+                    pevent.Graphics, Text, Font, ClientRectangle, fg,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                return;
+            }
+
             base.OnPaint(pevent);
         }
     }
 
-    // Native WinForms ComboBox subclass that renders truly dark box, border, arrow, and popup items in Dark Mode.
+    // Crisp vector Windows-style settings gear button (zero font/image dependency)
+    internal class GearButton : Button
+    {
+        public bool DarkModeEnabled;
+        public bool MenuOpen;
+        private bool hovered;
+
+        public GearButton()
+        {
+            DoubleBuffered = true;
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            TabStop = false;
+            Cursor = System.Windows.Forms.Cursors.Hand;
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            hovered = true;
+            Invalidate();
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            hovered = false;
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            System.Drawing.Color bg = DarkModeEnabled
+                ? ((hovered || MenuOpen) ? System.Drawing.Color.FromArgb(52, 52, 60) : System.Drawing.Color.FromArgb(22, 22, 25))
+                : ((hovered || MenuOpen) ? System.Drawing.Color.FromArgb(224, 228, 234) : System.Drawing.Color.FromArgb(242, 244, 247));
+            System.Drawing.Color iconCol = DarkModeEnabled
+                ? System.Drawing.Color.FromArgb(220, 220, 228)
+                : System.Drawing.Color.FromArgb(52, 56, 64);
+
+            g.Clear(bg);
+            if (hovered || MenuOpen)
+            {
+                var borderCol = DarkModeEnabled ? System.Drawing.Color.FromArgb(74, 74, 86) : System.Drawing.Color.FromArgb(190, 196, 206);
+                using (var bp = new System.Drawing.Pen(borderCol))
+                    g.DrawRectangle(bp, 0, 0, Width - 1, Height - 1);
+            }
+
+            float cx = Width / 2f;
+            float cy = Height / 2f;
+            using (var pen = new System.Drawing.Pen(iconCol, 1.8f))
+            {
+                // 8 gear teeth
+                for (int i = 0; i < 8; i++)
+                {
+                    double ang = i * Math.PI / 4.0;
+                    float x1 = cx + (float)(Math.Cos(ang) * 5.6);
+                    float y1 = cy + (float)(Math.Sin(ang) * 5.6);
+                    float x2 = cx + (float)(Math.Cos(ang) * 8.1);
+                    float y2 = cy + (float)(Math.Sin(ang) * 8.1);
+                    g.DrawLine(pen, x1, y1, x2, y2);
+                }
+            }
+            using (var ringPen = new System.Drawing.Pen(iconCol, 1.9f))
+            {
+                g.DrawEllipse(ringPen, cx - 5.2f, cy - 5.2f, 10.4f, 10.4f);
+            }
+            using (var holeBrush = new SolidBrush(bg))
+            {
+                g.FillEllipse(holeBrush, cx - 2.6f, cy - 2.6f, 5.2f, 5.2f);
+            }
+        }
+    }
+
+    internal class DarkMenuColorTable : ProfessionalColorTable
+    {
+        private readonly System.Drawing.Color bg = System.Drawing.Color.FromArgb(36, 36, 40);
+        private readonly System.Drawing.Color hover = System.Drawing.Color.FromArgb(56, 86, 122);
+        private readonly System.Drawing.Color border = System.Drawing.Color.FromArgb(72, 72, 82);
+        private readonly System.Drawing.Color sep = System.Drawing.Color.FromArgb(62, 62, 70);
+
+        public override System.Drawing.Color ToolStripDropDownBackground { get { return bg; } }
+        public override System.Drawing.Color ImageMarginGradientBegin { get { return bg; } }
+        public override System.Drawing.Color ImageMarginGradientMiddle { get { return bg; } }
+        public override System.Drawing.Color ImageMarginGradientEnd { get { return bg; } }
+        public override System.Drawing.Color MenuBorder { get { return border; } }
+        public override System.Drawing.Color MenuItemBorder { get { return hover; } }
+        public override System.Drawing.Color MenuItemSelected { get { return hover; } }
+        public override System.Drawing.Color MenuItemSelectedGradientBegin { get { return hover; } }
+        public override System.Drawing.Color MenuItemSelectedGradientEnd { get { return hover; } }
+        public override System.Drawing.Color SeparatorDark { get { return sep; } }
+        public override System.Drawing.Color SeparatorLight { get { return sep; } }
+        public override System.Drawing.Color CheckBackground { get { return System.Drawing.Color.FromArgb(48, 48, 56); } }
+        public override System.Drawing.Color CheckSelectedBackground { get { return System.Drawing.Color.FromArgb(66, 98, 138); } }
+    }
+
+    internal class ThemedMenuRenderer : ToolStripProfessionalRenderer
+    {
+        private readonly bool dark;
+        public ThemedMenuRenderer(bool dark)
+            : base(dark ? (ProfessionalColorTable)new DarkMenuColorTable() : new ProfessionalColorTable())
+        {
+            this.dark = dark;
+            RoundedEdges = false;
+        }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            if (dark)
+                e.TextColor = e.Item.Enabled ? System.Drawing.Color.FromArgb(234, 234, 238) : System.Drawing.Color.FromArgb(124, 124, 134);
+            base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+        {
+            if (dark)
+                e.ArrowColor = System.Drawing.Color.FromArgb(200, 200, 210);
+            base.OnRenderArrow(e);
+        }
+
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        {
+            if (!dark) { base.OnRenderItemCheck(e); return; }
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var r = e.ImageRectangle;
+            using (var pen = new System.Drawing.Pen(System.Drawing.Color.FromArgb(122, 180, 255), 1.8f))
+            {
+                g.DrawLine(pen, r.Left + 3, r.Top + r.Height / 2f, r.Left + r.Width / 2f - 1, r.Bottom - 4);
+                g.DrawLine(pen, r.Left + r.Width / 2f - 1, r.Bottom - 4, r.Right - 3, r.Top + 4);
+            }
+        }
+    }
+
     internal class ThemedComboBox : ComboBox
     {
         private const int WM_PAINT = 0x000F;
         private bool darkMode;
 
+        // Keep DrawMode and FlatStyle constant so switching Light <-> Dark never recreates the native HWND.
         public bool DarkModeEnabled
         {
             get { return darkMode; }
             set
             {
+                if (darkMode == value) return;
                 darkMode = value;
-                if (darkMode)
-                {
-                    DrawMode = DrawMode.OwnerDrawFixed;
-                    FlatStyle = FlatStyle.Flat;
-                    BackColor = System.Drawing.Color.FromArgb(37, 37, 40);
-                    ForeColor = System.Drawing.Color.FromArgb(232, 232, 236);
-                }
-                else
-                {
-                    DrawMode = DrawMode.Normal;
-                    FlatStyle = FlatStyle.Standard;
-                    BackColor = System.Drawing.Color.White;
-                    ForeColor = System.Drawing.SystemColors.WindowText;
-                }
+                BackColor = darkMode ? System.Drawing.Color.FromArgb(36, 36, 40) : System.Drawing.Color.White;
+                ForeColor = darkMode ? System.Drawing.Color.FromArgb(232, 232, 236) : System.Drawing.Color.FromArgb(28, 28, 32);
                 ApplyPopupTheme();
-                Invalidate();
             }
         }
 
         public ThemedComboBox()
         {
             DropDownStyle = ComboBoxStyle.DropDownList;
-            ItemHeight = 20;
+            DrawMode = DrawMode.OwnerDrawFixed;
+            FlatStyle = FlatStyle.Flat;
+            ItemHeight = 18;
+            BackColor = System.Drawing.Color.White;
+            ForeColor = System.Drawing.Color.FromArgb(28, 28, 32);
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -131,94 +293,92 @@ namespace ImgCon
         private void ApplyPopupTheme()
         {
             if (!IsHandleCreated) return;
-            try
-            {
-                Program.SetWindowTheme(Handle, darkMode ? "DarkMode_CFD" : "Explorer", null);
-            }
-            catch { }
+            try { Program.SetWindowTheme(Handle, darkMode ? "DarkMode_CFD" : "Explorer", null); } catch { }
         }
 
         protected override void OnDrawItem(DrawItemEventArgs e)
         {
-            if (!darkMode)
-            {
-                base.OnDrawItem(e);
-                return;
-            }
-
-            if (e.Index < 0)
-                return;
+            if (e.Index < 0) return;
 
             bool selected = (e.State & DrawItemState.Selected) != 0;
             bool editBox = (e.State & DrawItemState.ComboBoxEdit) != 0;
 
-            System.Drawing.Color bg = editBox
-                ? System.Drawing.Color.FromArgb(37, 37, 40)
-                : (selected
-                    ? System.Drawing.Color.FromArgb(56, 86, 122)
-                    : System.Drawing.Color.FromArgb(37, 37, 40));
-            System.Drawing.Color fg = Enabled
-                ? System.Drawing.Color.FromArgb(232, 232, 236)
-                : System.Drawing.Color.FromArgb(132, 132, 144);
-
-            using (var brush = new SolidBrush(bg))
+            System.Drawing.Color bg, fg;
+            if (darkMode)
             {
-                e.Graphics.FillRectangle(brush, e.Bounds);
+                bg = editBox
+                    ? (Enabled ? System.Drawing.Color.FromArgb(36, 36, 40) : System.Drawing.Color.FromArgb(32, 32, 36))
+                    : (selected ? System.Drawing.Color.FromArgb(52, 84, 122) : System.Drawing.Color.FromArgb(36, 36, 40));
+                fg = Enabled ? System.Drawing.Color.FromArgb(232, 232, 236) : System.Drawing.Color.FromArgb(124, 124, 134);
+            }
+            else
+            {
+                bg = editBox
+                    ? (Enabled ? System.Drawing.Color.White : System.Drawing.Color.FromArgb(245, 245, 245))
+                    : (selected ? System.Drawing.Color.FromArgb(0, 120, 215) : System.Drawing.Color.White);
+                fg = editBox
+                    ? (Enabled ? System.Drawing.Color.FromArgb(28, 28, 32) : System.Drawing.Color.FromArgb(148, 148, 148))
+                    : (selected ? System.Drawing.Color.White : System.Drawing.Color.FromArgb(28, 28, 32));
             }
 
-            string text = Items[e.Index].ToString();
+            using (var brush = new SolidBrush(bg))
+                e.Graphics.FillRectangle(brush, e.Bounds);
+
             var textRect = new Rectangle(e.Bounds.X + 4, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 6), e.Bounds.Height);
-            TextRenderer.DrawText(
-                e.Graphics,
-                text,
-                Font,
-                textRect,
-                fg,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis
-            );
+            TextRenderer.DrawText(e.Graphics, Items[e.Index].ToString(), Font, textRect, fg,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
         }
 
         protected override void WndProc(ref Message m)
         {
             base.WndProc(ref m);
-            if (darkMode && m.Msg == WM_PAINT)
+            if (m.Msg == WM_PAINT)
             {
                 using (var g = Graphics.FromHwnd(Handle))
                 {
-                    var borderCol = Focused
-                        ? System.Drawing.Color.FromArgb(96, 165, 250)
-                        : System.Drawing.Color.FromArgb(80, 80, 90);
-                    var bgCol = System.Drawing.Color.FromArgb(37, 37, 40);
-                    var btnCol = System.Drawing.Color.FromArgb(48, 48, 54);
-                    var arrowCol = Enabled
-                        ? System.Drawing.Color.FromArgb(215, 215, 222)
-                        : System.Drawing.Color.FromArgb(120, 120, 132);
+                    System.Drawing.Color borderCol, bgCol, btnCol, arrowCol, disFg;
+                    if (darkMode)
+                    {
+                        borderCol = Focused ? System.Drawing.Color.FromArgb(88, 156, 240)
+                            : (Enabled ? System.Drawing.Color.FromArgb(74, 74, 84) : System.Drawing.Color.FromArgb(58, 58, 66));
+                        bgCol = Enabled ? System.Drawing.Color.FromArgb(36, 36, 40) : System.Drawing.Color.FromArgb(32, 32, 36);
+                        btnCol = Enabled ? System.Drawing.Color.FromArgb(46, 46, 52) : System.Drawing.Color.FromArgb(38, 38, 42);
+                        arrowCol = Enabled ? System.Drawing.Color.FromArgb(210, 210, 218) : System.Drawing.Color.FromArgb(100, 100, 110);
+                        disFg = System.Drawing.Color.FromArgb(124, 124, 134);
+                    }
+                    else
+                    {
+                        borderCol = Focused ? System.Drawing.Color.FromArgb(0, 120, 215)
+                            : (Enabled ? System.Drawing.Color.FromArgb(173, 173, 173) : System.Drawing.Color.FromArgb(204, 204, 204));
+                        bgCol = Enabled ? System.Drawing.Color.White : System.Drawing.Color.FromArgb(245, 245, 245);
+                        btnCol = Enabled ? System.Drawing.Color.FromArgb(240, 240, 240) : System.Drawing.Color.FromArgb(242, 242, 242);
+                        arrowCol = Enabled ? System.Drawing.Color.FromArgb(56, 56, 62) : System.Drawing.Color.FromArgb(160, 160, 160);
+                        disFg = System.Drawing.Color.FromArgb(148, 148, 148);
+                    }
 
                     int btnWidth = SystemInformation.VerticalScrollBarWidth;
                     var btnRect = new Rectangle(Width - btnWidth - 1, 1, btnWidth, Height - 2);
 
-                    // Paint dropdown button area dark
+                    if (!Enabled)
+                    {
+                        using (var bgBrush = new SolidBrush(bgCol))
+                            g.FillRectangle(bgBrush, 1, 1, Width - btnWidth - 2, Height - 2);
+                        string txt = SelectedIndex >= 0 ? Items[SelectedIndex].ToString() : "";
+                        var txtRect = new Rectangle(6, 1, Math.Max(0, Width - btnWidth - 10), Height - 2);
+                        TextRenderer.DrawText(g, txt, Font, txtRect, disFg,
+                            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                    }
+
                     using (var btnBrush = new SolidBrush(btnCol))
-                    {
                         g.FillRectangle(btnBrush, btnRect);
-                    }
-
-                    // Cover any light inner border edges
                     using (var innerPen = new System.Drawing.Pen(bgCol))
-                    {
                         g.DrawRectangle(innerPen, 1, 1, Width - btnWidth - 3, Height - 3);
-                    }
-
-                    // Outer dark border
                     using (var borderPen = new System.Drawing.Pen(borderCol))
-                    {
                         g.DrawRectangle(borderPen, 0, 0, Width - 1, Height - 1);
-                    }
 
-                    // Crisp downward chevron arrow
                     int cx = btnRect.Left + (btnRect.Width / 2);
                     int cy = btnRect.Top + (btnRect.Height / 2);
-                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
                     using (var arrowPen = new System.Drawing.Pen(arrowCol, 1.5f))
                     {
                         g.DrawLine(arrowPen, cx - 4, cy - 2, cx, cy + 2);
@@ -229,76 +389,28 @@ namespace ImgCon
         }
     }
 
+    internal class QueueItem
+    {
+        public string Key;
+        public string FilePath;
+        public string DisplayName;
+        public long SourceBytes;
+        public int PixelWidth;
+        public int PixelHeight;
+        public BitmapSource Bitmap;
+    }
+
     public class Strings
     {
-        public string Code;
-        public string DisplayName;
-        public string TabConvert;
-        public string TabSettings;
-        public string DropHint;
-        public string NoImage;
-        public string Prev;
-        public string Next;
-        public string Clear;
-        public string FormatLabel;
-        public string SelectImages;
-        public string ConvertDelete;
-        public string ConvertDeleteCount;
-        public string ConvertKeep;
-        public string ConvertKeepCount;
-        public string OpenFolder;
-        public string ReadyHintDelete;
-        public string ReadyHintKeep;
-        public string QueueCleared;
-        public string QueuedStatus;
-        public string ModeFit;
-        public string ModeCrop;
-        public string DestSame;
-        public string DestCustomMissing;
-        public string FolderPickerDesc;
-        public string ConfirmTitle;
-        public string ConfirmSingleDelete;
-        public string ConfirmMultiDelete;
-        public string ConfirmSingleKeep;
-        public string ConfirmMultiKeep;
-        public string ConfirmOriginalLabel;
-        public string ConfirmOutputLabel;
-        public string ConfirmMore;
-        public string ConfirmRecycleNote;
-        public string ConfirmKeepNote;
-        public string ConvertedSummaryDelete;
-        public string ConvertedSummaryKeep;
-        public string ConvertedItemDelete;
-        public string ConvertedItemKeep;
-        public string ErrorPrefix;
-        public string OriginalKept;
-        public string SkippedNotFile;
-        public string LoadError;
-        public string PreviewError;
-        public string SelectDialogTitle;
-        public string FilterImages;
-        public string FilterAll;
-        public string ThemeLabel;
-        public string ThemeLight;
-        public string ThemeDark;
-        public string LanguageLabel;
-        public string ImageFitLabel;
-        public string FitOption;
-        public string CropOption;
-        public string SaveLocationLabel;
-        public string SaveSameFolder;
-        public string SaveCustomFolder;
-        public string Browse;
-        public string NoFolderChosen;
-        public string OriginalFileLabel;
-        public string DeleteOriginalCheck;
-        public string SavedNote;
-        public string UninstallHeading;
-        public string UninstallDesc;
-        public string UninstallButton;
-        public string UninstallConfirmTitle;
-        public string UninstallConfirmBody;
-        public string UninstallErrorTitle;
+        public string Code, DisplayName, EmptyHint, NoImage, Add, Remove, Clear;
+        public string FormatLabel, QualityLabel, MaxSizeLabel, Original;
+        public string OpenFolder, ConvertDelete, ConvertDeleteCount, ConvertKeep, ConvertKeepCount;
+        public string Ready, QueueCount, QueueCleared, OpenLocationMenu, RemoveMenu, FolderPickerDesc;
+        public string ConfirmTitle, ConfirmSingleDelete, ConfirmMultiDelete, ConfirmSingleKeep, ConfirmMultiKeep;
+        public string ConfirmSource, ConfirmOutput, ConfirmMore, ConfirmRecycleNote, ConfirmKeepNote;
+        public string DoneSummary, DoneWithErrors, SelectTitle, FilterImages, FilterAll;
+        public string SettingsTip, ThemeLabel, Light, Dark, LanguageLabel, IcoModeLabel, IcoFit, IcoCrop, IcoFavicon;
+        public string SaveToLabel, SameFolder, CustomFolder, DeleteCheck, Uninstall, UninstallBody;
     }
 
     public static class Localization
@@ -307,607 +419,225 @@ namespace ImgCon
         {
             new Strings
             {
-                Code = "en",
-                DisplayName = "English",
-                TabConvert = "Convert",
-                TabSettings = "Settings",
-                DropHint = "Drop image(s) here\r\nor click to browse\r\n(PNG, JPG, WebP, HEIC, GIF, BMP, TIFF, ICO)",
-                NoImage = "No image selected.",
-                Prev = "< Prev",
-                Next = "Next >",
-                Clear = "Clear",
-                FormatLabel = "Output format:",
-                SelectImages = "Select Images...",
-                ConvertDelete = "Convert && Delete",
-                ConvertDeleteCount = "Convert && Delete ({0})",
-                ConvertKeep = "Convert",
-                ConvertKeepCount = "Convert ({0})",
+                Code = "en", DisplayName = "English",
+                EmptyHint = "Drop images here, click Add, or Ctrl+V", NoImage = "No image",
+                Add = "Add...", Remove = "Remove", Clear = "Clear",
+                FormatLabel = "Format", QualityLabel = "Quality", MaxSizeLabel = "Max", Original = "Original",
                 OpenFolder = "Open Folder",
-                ReadyHintDelete = "Select or drop image(s) to preview. Originals move to Recycle Bin after conversion.",
-                ReadyHintKeep = "Select or drop image(s) to preview. Originals will be kept after conversion.",
-                QueueCleared = "Queue cleared.",
-                QueuedStatus = "{0} image(s) ready. Review preview, then click Convert.",
-                ModeFit = "fit",
-                ModeCrop = "crop",
-                DestSame = "same folder",
-                DestCustomMissing = "pick folder",
-                FolderPickerDesc = "Choose output folder for converted file(s)",
-                ConfirmTitle = "Confirm Conversion",
-                ConfirmSingleDelete = "Convert this image to {0} and delete the original?",
-                ConfirmMultiDelete = "Convert {0} images to {1} and delete the originals?",
-                ConfirmSingleKeep = "Convert this image to {0}?",
-                ConfirmMultiKeep = "Convert {0} images to {1}?",
-                ConfirmOriginalLabel = "Original: ",
-                ConfirmOutputLabel = "Output:   ",
-                ConfirmMore = "...and {0} more",
-                ConfirmRecycleNote = "Originals will be moved to the Recycle Bin only after conversion succeeds.",
+                ConvertDelete = "Convert && Delete", ConvertDeleteCount = "Convert && Delete ({0})",
+                ConvertKeep = "Convert", ConvertKeepCount = "Convert ({0})",
+                Ready = "Ready", QueueCount = "{0} queued", QueueCleared = "Cleared",
+                OpenLocationMenu = "Open file location", RemoveMenu = "Remove",
+                FolderPickerDesc = "Choose output folder", ConfirmTitle = "Confirm",
+                ConfirmSingleDelete = "Convert to {0} and move original to Recycle Bin?",
+                ConfirmMultiDelete = "Convert {0} images to {1} and move originals to Recycle Bin?",
+                ConfirmSingleKeep = "Convert this image to {0}?", ConfirmMultiKeep = "Convert {0} images to {1}?",
+                ConfirmSource = "Source: ", ConfirmOutput = "Output: ", ConfirmMore = "...and {0} more",
+                ConfirmRecycleNote = "Originals are moved to Recycle Bin only after success.",
                 ConfirmKeepNote = "Original files will be kept.",
-                ConvertedSummaryDelete = "Converted {0} image(s) to {1} and moved original(s) to Recycle Bin.",
-                ConvertedSummaryKeep = "Converted {0} image(s) to {1} (original(s) kept).",
-                ConvertedItemDelete = "OK: {0} (original moved to Recycle Bin)",
-                ConvertedItemKeep = "OK: {0}",
-                ErrorPrefix = "Error ({0}): {1} [{2}]",
-                OriginalKept = "original kept",
-                SkippedNotFile = "Skipped (not a file): ",
-                LoadError = "Could not load {0}: {1}",
-                PreviewError = "Preview error: ",
-                SelectDialogTitle = "Select Image(s)",
-                FilterImages = "Image Files",
-                FilterAll = "All Files",
-                ThemeLabel = "Theme",
-                ThemeLight = "Light",
-                ThemeDark = "Dark",
-                LanguageLabel = "Language",
-                ImageFitLabel = "ICO image fit",
-                FitOption = "Fit inside square",
-                CropOption = "Crop to square",
-                SaveLocationLabel = "Save location",
-                SaveSameFolder = "Same folder as original",
-                SaveCustomFolder = "Selected folder",
-                Browse = "Browse...",
-                NoFolderChosen = "(no folder selected)",
-                OriginalFileLabel = "Original file",
-                DeleteOriginalCheck = "Delete original after converting (Recycle Bin)",
-                SavedNote = "Settings save automatically.",
-                UninstallHeading = "Uninstall",
-                UninstallDesc = "Removes ImgCon and its saved settings from this laptop.",
-                UninstallButton = "Uninstall ImgCon",
-                UninstallConfirmTitle = "Uninstall ImgCon",
-                UninstallConfirmBody = "Uninstall ImgCon?\r\n\r\nThis will close the app, delete saved settings, and remove:\r\n{0}",
-                UninstallErrorTitle = "Uninstall Error"
+                DoneSummary = "Done: {0} -> {1} ({2} -> {3})", DoneWithErrors = "{0} done, {1} failed",
+                SelectTitle = "Select Image(s)", FilterImages = "Image Files", FilterAll = "All Files",
+                SettingsTip = "Settings", ThemeLabel = "Theme", Light = "Light", Dark = "Dark", LanguageLabel = "Language",
+                IcoModeLabel = "ICO mode", IcoFit = "Fit (16-256 px)", IcoCrop = "Crop (16-256 px)", IcoFavicon = "Favicon (16-48 px)",
+                SaveToLabel = "Output folder", SameFolder = "Same folder", CustomFolder = "Selected folder...",
+                DeleteCheck = "Delete original (Recycle Bin)", Uninstall = "Uninstall ImgCon",
+                UninstallBody = "Uninstall ImgCon?\r\n\r\nRemoves saved settings and deletes:\r\n{0}"
             },
             new Strings
             {
-                Code = "es",
-                DisplayName = "Espa\u00F1ol",
-                TabConvert = "Convertir",
-                TabSettings = "Ajustes",
-                DropHint = "Arrastra imagen(es) aqu\u00ED\r\no haz clic para buscar\r\n(PNG, JPG, WebP, HEIC, GIF, BMP, TIFF, ICO)",
-                NoImage = "Ninguna imagen seleccionada.",
-                Prev = "< Ant.",
-                Next = "Sig. >",
-                Clear = "Limpiar",
-                FormatLabel = "Formato:",
-                SelectImages = "Elegir im\u00E1genes...",
-                ConvertDelete = "Convertir y borrar",
-                ConvertDeleteCount = "Convertir y borrar ({0})",
-                ConvertKeep = "Convertir",
-                ConvertKeepCount = "Convertir ({0})",
-                OpenFolder = "Abrir carpeta",
-                ReadyHintDelete = "Selecciona o arrastra im\u00E1genes para previsualizar. Los originales van a la Papelera tras convertir.",
-                ReadyHintKeep = "Selecciona o arrastra im\u00E1genes para previsualizar. Los originales se conservar\u00E1n.",
-                QueueCleared = "Lista borrada.",
-                QueuedStatus = "{0} imagen(es) lista(s). Revisa la vista previa y pulsa Convertir.",
-                ModeFit = "ajustar",
-                ModeCrop = "recortar",
-                DestSame = "misma carpeta",
-                DestCustomMissing = "elegir carpeta",
-                FolderPickerDesc = "Elige la carpeta de salida",
-                ConfirmTitle = "Confirmar conversi\u00F3n",
-                ConfirmSingleDelete = "\u00BFConvertir esta imagen a {0} y borrar el original?",
-                ConfirmMultiDelete = "\u00BFConvertir {0} im\u00E1genes a {1} y borrar los originales?",
-                ConfirmSingleKeep = "\u00BFConvertir esta imagen a {0}?",
-                ConfirmMultiKeep = "\u00BFConvertir {0} im\u00E1genes a {1}?",
-                ConfirmOriginalLabel = "Original: ",
-                ConfirmOutputLabel = "Salida:   ",
-                ConfirmMore = "...y {0} m\u00E1s",
-                ConfirmRecycleNote = "Los originales se mover\u00E1n a la Papelera solo tras convertir correctamente.",
-                ConfirmKeepNote = "Se conservar\u00E1n los archivos originales.",
-                ConvertedSummaryDelete = "Se convirtieron {0} imagen(es) a {1} y se movieron a la Papelera.",
-                ConvertedSummaryKeep = "Se convirtieron {0} imagen(es) a {1} (originales conservados).",
-                ConvertedItemDelete = "OK: {0} (original movido a la Papelera)",
-                ConvertedItemKeep = "OK: {0}",
-                ErrorPrefix = "Error ({0}): {1} [{2}]",
-                OriginalKept = "original conservado",
-                SkippedNotFile = "Omitido (no es archivo): ",
-                LoadError = "No se pudo cargar {0}: {1}",
-                PreviewError = "Error de vista previa: ",
-                SelectDialogTitle = "Seleccionar imagen(es)",
-                FilterImages = "Archivos de imagen",
-                FilterAll = "Todos los archivos",
-                ThemeLabel = "Tema",
-                ThemeLight = "Claro",
-                ThemeDark = "Oscuro",
-                LanguageLabel = "Idioma",
-                ImageFitLabel = "Ajuste ICO",
-                FitOption = "Ajustar al cuadrado",
-                CropOption = "Recortar a cuadrado",
-                SaveLocationLabel = "Ubicaci\u00F3n",
-                SaveSameFolder = "Misma carpeta del original",
-                SaveCustomFolder = "Carpeta seleccionada",
-                Browse = "Buscar...",
-                NoFolderChosen = "(ninguna carpeta)",
-                OriginalFileLabel = "Original",
-                DeleteOriginalCheck = "Borrar original tras convertir (Papelera)",
-                SavedNote = "Los ajustes se guardan autom\u00E1ticamente.",
-                UninstallHeading = "Desinstalar",
-                UninstallDesc = "Elimina ImgCon y sus ajustes guardados de este equipo.",
-                UninstallButton = "Desinstalar ImgCon",
-                UninstallConfirmTitle = "Desinstalar ImgCon",
-                UninstallConfirmBody = "\u00BFDesinstalar ImgCon?\r\n\r\nSe cerrar\u00E1 la app, se borrar\u00E1n los ajustes guardados y se eliminar\u00E1:\r\n{0}",
-                UninstallErrorTitle = "Error al desinstalar"
+                Code = "es", DisplayName = "Espa\u00F1ol",
+                EmptyHint = "Arrastra aqu\u00ED, A\u00F1adir o Ctrl+V", NoImage = "Sin imagen",
+                Add = "A\u00F1adir...", Remove = "Quitar", Clear = "Limpiar",
+                FormatLabel = "Formato", QualityLabel = "Calidad", MaxSizeLabel = "M\u00E1x", Original = "Original",
+                OpenFolder = "Carpeta",
+                ConvertDelete = "Convertir y borrar", ConvertDeleteCount = "Convertir y borrar ({0})",
+                ConvertKeep = "Convertir", ConvertKeepCount = "Convertir ({0})",
+                Ready = "Listo", QueueCount = "{0} en cola", QueueCleared = "Borrado",
+                OpenLocationMenu = "Abrir ubicaci\u00F3n", RemoveMenu = "Quitar",
+                FolderPickerDesc = "Elegir carpeta", ConfirmTitle = "Confirmar",
+                ConfirmSingleDelete = "\u00BFConvertir a {0} y mover el original a la Papelera?",
+                ConfirmMultiDelete = "\u00BFConvertir {0} im\u00E1genes a {1} y mover originales a la Papelera?",
+                ConfirmSingleKeep = "\u00BFConvertir a {0}?", ConfirmMultiKeep = "\u00BFConvertir {0} im\u00E1genes a {1}?",
+                ConfirmSource = "Origen: ", ConfirmOutput = "Salida: ", ConfirmMore = "...y {0} m\u00E1s",
+                ConfirmRecycleNote = "Los originales van a la Papelera solo tras el \u00E9xito.",
+                ConfirmKeepNote = "Se conservar\u00E1n los originales.",
+                DoneSummary = "Listo: {0} -> {1} ({2} -> {3})", DoneWithErrors = "{0} ok, {1} fallidas",
+                SelectTitle = "Seleccionar im\u00E1genes", FilterImages = "Im\u00E1genes", FilterAll = "Todos",
+                SettingsTip = "Ajustes", ThemeLabel = "Tema", Light = "Claro", Dark = "Oscuro", LanguageLabel = "Idioma",
+                IcoModeLabel = "Modo ICO", IcoFit = "Ajustar (16-256)", IcoCrop = "Recortar (16-256)", IcoFavicon = "Favicon (16-48)",
+                SaveToLabel = "Carpeta salida", SameFolder = "Misma carpeta", CustomFolder = "Carpeta elegida...",
+                DeleteCheck = "Borrar original (Papelera)", Uninstall = "Desinstalar ImgCon",
+                UninstallBody = "\u00BFDesinstalar ImgCon?\r\n\r\nBorra ajustes y elimina:\r\n{0}"
             },
             new Strings
             {
-                Code = "fr",
-                DisplayName = "Fran\u00E7ais",
-                TabConvert = "Convertir",
-                TabSettings = "Param\u00E8tres",
-                DropHint = "D\u00E9posez des image(s) ici\r\nou cliquez pour parcourir\r\n(PNG, JPG, WebP, HEIC, GIF, BMP, TIFF, ICO)",
-                NoImage = "Aucune image s\u00E9lectionn\u00E9e.",
-                Prev = "< Pr\u00E9c.",
-                Next = "Suiv. >",
-                Clear = "Effacer",
-                FormatLabel = "Format :",
-                SelectImages = "Choisir des images...",
-                ConvertDelete = "Convertir && supprimer",
-                ConvertDeleteCount = "Convertir && supprimer ({0})",
-                ConvertKeep = "Convertir",
-                ConvertKeepCount = "Convertir ({0})",
-                OpenFolder = "Ouvrir dossier",
-                ReadyHintDelete = "S\u00E9lectionnez ou d\u00E9posez des images. Les originaux vont dans la Corbeille apr\u00E8s conversion.",
-                ReadyHintKeep = "S\u00E9lectionnez ou d\u00E9posez des images. Les originaux seront conserv\u00E9s.",
-                QueueCleared = "Liste effac\u00E9e.",
-                QueuedStatus = "{0} image(s) pr\u00EAte(s). V\u00E9rifiez l'aper\u00E7u puis convertissez.",
-                ModeFit = "ajuster",
-                ModeCrop = "recadrer",
-                DestSame = "m\u00EAme dossier",
-                DestCustomMissing = "choisir dossier",
-                FolderPickerDesc = "Choisir le dossier de sortie",
-                ConfirmTitle = "Confirmer la conversion",
-                ConfirmSingleDelete = "Convertir cette image en {0} et supprimer l'original ?",
-                ConfirmMultiDelete = "Convertir {0} images en {1} et supprimer les originaux ?",
-                ConfirmSingleKeep = "Convertir cette image en {0} ?",
-                ConfirmMultiKeep = "Convertir {0} images en {1} ?",
-                ConfirmOriginalLabel = "Original : ",
-                ConfirmOutputLabel = "Sortie :   ",
-                ConfirmMore = "...et {0} de plus",
-                ConfirmRecycleNote = "Les originaux seront envoy\u00E9s \u00E0 la Corbeille uniquement apr\u00E8s r\u00E9ussite.",
-                ConfirmKeepNote = "Les fichiers originaux seront conserv\u00E9s.",
-                ConvertedSummaryDelete = "{0} image(s) convertie(s) en {1} (originaux dans la Corbeille).",
-                ConvertedSummaryKeep = "{0} image(s) convertie(s) en {1} (originaux conserv\u00E9s).",
-                ConvertedItemDelete = "OK : {0} (original dans la Corbeille)",
-                ConvertedItemKeep = "OK : {0}",
-                ErrorPrefix = "Erreur ({0}) : {1} [{2}]",
-                OriginalKept = "original conserv\u00E9",
-                SkippedNotFile = "Ignor\u00E9 (pas un fichier) : ",
-                LoadError = "Impossible de charger {0} : {1}",
-                PreviewError = "Erreur d'aper\u00E7u : ",
-                SelectDialogTitle = "S\u00E9lectionner des images",
-                FilterImages = "Fichiers image",
-                FilterAll = "Tous les fichiers",
-                ThemeLabel = "Th\u00E8me",
-                ThemeLight = "Clair",
-                ThemeDark = "Sombre",
-                LanguageLabel = "Langue",
-                ImageFitLabel = "Ajustement ICO",
-                FitOption = "Ajuster au carr\u00E9",
-                CropOption = "Recadrer en carr\u00E9",
-                SaveLocationLabel = "Destination",
-                SaveSameFolder = "M\u00EAme dossier que l'original",
-                SaveCustomFolder = "Dossier s\u00E9lectionn\u00E9",
-                Browse = "Parcourir...",
-                NoFolderChosen = "(aucun dossier)",
-                OriginalFileLabel = "Original",
-                DeleteOriginalCheck = "Supprimer l'original apr\u00E8s conversion (Corbeille)",
-                SavedNote = "Les param\u00E8tres sont enregistr\u00E9s automatiquement.",
-                UninstallHeading = "D\u00E9sinstaller",
-                UninstallDesc = "Supprime ImgCon et ses param\u00E8tres enregistr\u00E9s de cet ordinateur.",
-                UninstallButton = "D\u00E9sinstaller ImgCon",
-                UninstallConfirmTitle = "D\u00E9sinstaller ImgCon",
-                UninstallConfirmBody = "D\u00E9sinstaller ImgCon ?\r\n\r\nL'application se fermera, les param\u00E8tres seront supprim\u00E9s ainsi que :\r\n{0}",
-                UninstallErrorTitle = "Erreur de d\u00E9sinstallation"
+                Code = "fr", DisplayName = "Fran\u00E7ais",
+                EmptyHint = "D\u00E9posez ici, Ajouter ou Ctrl+V", NoImage = "Aucune image",
+                Add = "Ajouter...", Remove = "Retirer", Clear = "Effacer",
+                FormatLabel = "Format", QualityLabel = "Qualit\u00E9", MaxSizeLabel = "Max", Original = "Originale",
+                OpenFolder = "Dossier",
+                ConvertDelete = "Convertir && suppr.", ConvertDeleteCount = "Convertir && suppr. ({0})",
+                ConvertKeep = "Convertir", ConvertKeepCount = "Convertir ({0})",
+                Ready = "Pr\u00EAt", QueueCount = "{0} en file", QueueCleared = "Effac\u00E9",
+                OpenLocationMenu = "Ouvrir l'emplacement", RemoveMenu = "Retirer",
+                FolderPickerDesc = "Choisir le dossier", ConfirmTitle = "Confirmer",
+                ConfirmSingleDelete = "Convertir en {0} et envoyer l'original \u00E0 la Corbeille ?",
+                ConfirmMultiDelete = "Convertir {0} images en {1} et envoyer les originaux \u00E0 la Corbeille ?",
+                ConfirmSingleKeep = "Convertir en {0} ?", ConfirmMultiKeep = "Convertir {0} images en {1} ?",
+                ConfirmSource = "Source : ", ConfirmOutput = "Sortie : ", ConfirmMore = "...et {0} autres",
+                ConfirmRecycleNote = "Les originaux vont \u00E0 la Corbeille apr\u00E8s r\u00E9ussite uniquement.",
+                ConfirmKeepNote = "Les originaux seront conserv\u00E9s.",
+                DoneSummary = "Termin\u00E9 : {0} -> {1} ({2} -> {3})", DoneWithErrors = "{0} ok, {1} \u00E9checs",
+                SelectTitle = "Choisir des images", FilterImages = "Images", FilterAll = "Tous",
+                SettingsTip = "Param\u00E8tres", ThemeLabel = "Th\u00E8me", Light = "Clair", Dark = "Sombre", LanguageLabel = "Langue",
+                IcoModeLabel = "Mode ICO", IcoFit = "Ajuster (16-256)", IcoCrop = "Recadrer (16-256)", IcoFavicon = "Favicon (16-48)",
+                SaveToLabel = "Dossier sortie", SameFolder = "M\u00EAme dossier", CustomFolder = "Dossier choisi...",
+                DeleteCheck = "Supprimer l'original (Corbeille)", Uninstall = "D\u00E9sinstaller ImgCon",
+                UninstallBody = "D\u00E9sinstaller ImgCon ?\r\n\r\nSupprime les param\u00E8tres et efface :\r\n{0}"
             },
             new Strings
             {
-                Code = "de",
-                DisplayName = "Deutsch",
-                TabConvert = "Konvertieren",
-                TabSettings = "Einstellungen",
-                DropHint = "Bild(er) hier ablegen\r\noder klicken zum Ausw\u00E4hlen\r\n(PNG, JPG, WebP, HEIC, GIF, BMP, TIFF, ICO)",
-                NoImage = "Kein Bild ausgew\u00E4hlt.",
-                Prev = "< Zur\u00FCck",
-                Next = "Weiter >",
-                Clear = "Leeren",
-                FormatLabel = "Format:",
-                SelectImages = "Bilder w\u00E4hlen...",
-                ConvertDelete = "Konvertieren && l\u00F6schen",
-                ConvertDeleteCount = "Konvertieren && l\u00F6schen ({0})",
-                ConvertKeep = "Konvertieren",
-                ConvertKeepCount = "Konvertieren ({0})",
-                OpenFolder = "Ordner \u00F6ffnen",
-                ReadyHintDelete = "Bilder f\u00FCr Vorschau ausw\u00E4hlen oder ablegen. Originale wandern nach Konvertierung in den Papierkorb.",
-                ReadyHintKeep = "Bilder f\u00FCr Vorschau ausw\u00E4hlen oder ablegen. Originale bleiben erhalten.",
-                QueueCleared = "Liste geleert.",
-                QueuedStatus = "{0} Bild(er) bereit. Vorschau pr\u00FCfen und konvertieren.",
-                ModeFit = "einpassen",
-                ModeCrop = "zuschneiden",
-                DestSame = "gleicher Ordner",
-                DestCustomMissing = "Ordner w\u00E4hlen",
-                FolderPickerDesc = "Ausgabeordner w\u00E4hlen",
-                ConfirmTitle = "Konvertierung best\u00E4tigen",
-                ConfirmSingleDelete = "Dieses Bild in {0} konvertieren und das Original l\u00F6schen?",
-                ConfirmMultiDelete = "{0} Bilder in {1} konvertieren und die Originale l\u00F6schen?",
-                ConfirmSingleKeep = "Dieses Bild in {0} konvertieren?",
-                ConfirmMultiKeep = "{0} Bilder in {1} konvertieren?",
-                ConfirmOriginalLabel = "Original: ",
-                ConfirmOutputLabel = "Ausgabe:  ",
-                ConfirmMore = "...und {0} weitere",
-                ConfirmRecycleNote = "Originale werden erst nach erfolgreicher Konvertierung in den Papierkorb verschoben.",
-                ConfirmKeepNote = "Originaldateien bleiben erhalten.",
-                ConvertedSummaryDelete = "{0} Bild(er) in {1} konvertiert (Originale im Papierkorb).",
-                ConvertedSummaryKeep = "{0} Bild(er) in {1} konvertiert (Originale behalten).",
-                ConvertedItemDelete = "OK: {0} (Original im Papierkorb)",
-                ConvertedItemKeep = "OK: {0}",
-                ErrorPrefix = "Fehler ({0}): {1} [{2}]",
-                OriginalKept = "Original behalten",
-                SkippedNotFile = "\u00DCbersprungen (keine Datei): ",
-                LoadError = "{0} konnte nicht geladen werden: {1}",
-                PreviewError = "Vorschaufehler: ",
-                SelectDialogTitle = "Bild(er) ausw\u00E4hlen",
-                FilterImages = "Bilddateien",
-                FilterAll = "Alle Dateien",
-                ThemeLabel = "Design",
-                ThemeLight = "Hell",
-                ThemeDark = "Dunkel",
-                LanguageLabel = "Sprache",
-                ImageFitLabel = "ICO-Anpassung",
-                FitOption = "In Quadrat einpassen",
-                CropOption = "Quadratisch zuschneiden",
-                SaveLocationLabel = "Speicherort",
-                SaveSameFolder = "Gleicher Ordner wie Original",
-                SaveCustomFolder = "Ausgew\u00E4hlter Ordner",
-                Browse = "W\u00E4hlen...",
-                NoFolderChosen = "(kein Ordner)",
-                OriginalFileLabel = "Originaldatei",
-                DeleteOriginalCheck = "Original nach Konvertierung l\u00F6schen (Papierkorb)",
-                SavedNote = "Einstellungen werden automatisch gespeichert.",
-                UninstallHeading = "Deinstallieren",
-                UninstallDesc = "Entfernt ImgCon und die gespeicherten Einstellungen von diesem Laptop.",
-                UninstallButton = "ImgCon deinstallieren",
-                UninstallConfirmTitle = "ImgCon deinstallieren",
-                UninstallConfirmBody = "ImgCon deinstallieren?\r\n\r\nDie App wird geschlossen, gespeicherte Einstellungen werden gel\u00F6scht und folgendes entfernt:\r\n{0}",
-                UninstallErrorTitle = "Deinstallationsfehler"
+                Code = "de", DisplayName = "Deutsch",
+                EmptyHint = "Bilder ablegen, Hinzuf\u00FCgen oder Strg+V", NoImage = "Kein Bild",
+                Add = "Hinzuf\u00FCgen...", Remove = "Entfernen", Clear = "Leeren",
+                FormatLabel = "Format", QualityLabel = "Qual.", MaxSizeLabel = "Max", Original = "Original",
+                OpenFolder = "Ordner",
+                ConvertDelete = "Konvert. && l\u00F6schen", ConvertDeleteCount = "Konvert. && l\u00F6schen ({0})",
+                ConvertKeep = "Konvertieren", ConvertKeepCount = "Konvertieren ({0})",
+                Ready = "Bereit", QueueCount = "{0} in Liste", QueueCleared = "Geleert",
+                OpenLocationMenu = "Speicherort \u00F6ffnen", RemoveMenu = "Entfernen",
+                FolderPickerDesc = "Ordner w\u00E4hlen", ConfirmTitle = "Best\u00E4tigen",
+                ConfirmSingleDelete = "In {0} konvertieren und Original in Papierkorb?",
+                ConfirmMultiDelete = "{0} Bilder in {1} konvertieren und Originale in Papierkorb?",
+                ConfirmSingleKeep = "In {0} konvertieren?", ConfirmMultiKeep = "{0} Bilder in {1} konvertieren?",
+                ConfirmSource = "Quelle:  ", ConfirmOutput = "Ausgabe: ", ConfirmMore = "...und {0} weitere",
+                ConfirmRecycleNote = "Originale wandern erst nach Erfolg in den Papierkorb.",
+                ConfirmKeepNote = "Originale bleiben erhalten.",
+                DoneSummary = "Fertig: {0} -> {1} ({2} -> {3})", DoneWithErrors = "{0} ok, {1} Fehler",
+                SelectTitle = "Bilder w\u00E4hlen", FilterImages = "Bilder", FilterAll = "Alle",
+                SettingsTip = "Einstellungen", ThemeLabel = "Design", Light = "Hell", Dark = "Dunkel", LanguageLabel = "Sprache",
+                IcoModeLabel = "ICO-Modus", IcoFit = "Einpassen (16-256)", IcoCrop = "Zuschneiden (16-256)", IcoFavicon = "Favicon (16-48)",
+                SaveToLabel = "Ausgabeordner", SameFolder = "Gleicher Ordner", CustomFolder = "Ordner w\u00E4hlen...",
+                DeleteCheck = "Original l\u00F6schen (Papierkorb)", Uninstall = "ImgCon deinstallieren",
+                UninstallBody = "ImgCon deinstallieren?\r\n\r\nL\u00F6scht Einstellungen und entfernt:\r\n{0}"
             },
             new Strings
             {
-                Code = "pt",
-                DisplayName = "Portugu\u00EAs",
-                TabConvert = "Converter",
-                TabSettings = "Configura\u00E7\u00F5es",
-                DropHint = "Solte imagem(ns) aqui\r\nou clique para procurar\r\n(PNG, JPG, WebP, HEIC, GIF, BMP, TIFF, ICO)",
-                NoImage = "Nenhuma imagem selecionada.",
-                Prev = "< Ant.",
-                Next = "Pr\u00F3x. >",
-                Clear = "Limpar",
-                FormatLabel = "Formato:",
-                SelectImages = "Selecionar imagens...",
-                ConvertDelete = "Converter && excluir",
-                ConvertDeleteCount = "Converter && excluir ({0})",
-                ConvertKeep = "Converter",
-                ConvertKeepCount = "Converter ({0})",
-                OpenFolder = "Abrir pasta",
-                ReadyHintDelete = "Selecione ou solte imagens. Os originais v\u00E3o para a Lixeira ap\u00F3s converter.",
-                ReadyHintKeep = "Selecione ou solte imagens. Os originais ser\u00E3o mantidos.",
-                QueueCleared = "Lista limpa.",
-                QueuedStatus = "{0} imagem(ns) pronta(s). Confira a pr\u00E9via e converta.",
-                ModeFit = "ajustar",
-                ModeCrop = "cortar",
-                DestSame = "mesma pasta",
-                DestCustomMissing = "escolher pasta",
-                FolderPickerDesc = "Escolha a pasta de sa\u00EDda",
-                ConfirmTitle = "Confirmar convers\u00E3o",
-                ConfirmSingleDelete = "Converter esta imagem para {0} e excluir o original?",
-                ConfirmMultiDelete = "Converter {0} imagens para {1} e excluir os originais?",
-                ConfirmSingleKeep = "Converter esta imagem para {0}?",
-                ConfirmMultiKeep = "Converter {0} imagens para {1}?",
-                ConfirmOriginalLabel = "Original: ",
-                ConfirmOutputLabel = "Sa\u00EDda:    ",
-                ConfirmMore = "...e mais {0}",
-                ConfirmRecycleNote = "Os originais ser\u00E3o movidos para a Lixeira somente ap\u00F3s o sucesso.",
-                ConfirmKeepNote = "Os arquivos originais ser\u00E3o mantidos.",
-                ConvertedSummaryDelete = "{0} imagem(ns) convertida(s) para {1} (originais na Lixeira).",
-                ConvertedSummaryKeep = "{0} imagem(ns) convertida(s) para {1} (originais mantidos).",
-                ConvertedItemDelete = "OK: {0} (original na Lixeira)",
-                ConvertedItemKeep = "OK: {0}",
-                ErrorPrefix = "Erro ({0}): {1} [{2}]",
-                OriginalKept = "original mantido",
-                SkippedNotFile = "Ignorado (n\u00E3o \u00E9 arquivo): ",
-                LoadError = "N\u00E3o foi poss\u00EDvel carregar {0}: {1}",
-                PreviewError = "Erro na pr\u00E9via: ",
-                SelectDialogTitle = "Selecionar imagem(ns)",
-                FilterImages = "Arquivos de imagem",
-                FilterAll = "Todos os arquivos",
-                ThemeLabel = "Tema",
-                ThemeLight = "Claro",
-                ThemeDark = "Escuro",
-                LanguageLabel = "Idioma",
-                ImageFitLabel = "Ajuste ICO",
-                FitOption = "Ajustar ao quadrado",
-                CropOption = "Cortar em quadrado",
-                SaveLocationLabel = "Local de sa\u00EDda",
-                SaveSameFolder = "Mesma pasta do original",
-                SaveCustomFolder = "Pasta selecionada",
-                Browse = "Procurar...",
-                NoFolderChosen = "(nenhuma pasta)",
-                OriginalFileLabel = "Original",
-                DeleteOriginalCheck = "Excluir original ap\u00F3s converter (Lixeira)",
-                SavedNote = "As configura\u00E7\u00F5es s\u00E3o salvas automaticamente.",
-                UninstallHeading = "Desinstalar",
-                UninstallDesc = "Remove o ImgCon e as configura\u00E7\u00F5es salvas deste notebook.",
-                UninstallButton = "Desinstalar ImgCon",
-                UninstallConfirmTitle = "Desinstalar ImgCon",
-                UninstallConfirmBody = "Desinstalar ImgCon?\r\n\r\nO app ser\u00E1 fechado, as configura\u00E7\u00F5es salvas ser\u00E3o removidas e ser\u00E1 exclu\u00EDdo:\r\n{0}",
-                UninstallErrorTitle = "Erro ao desinstalar"
+                Code = "pt", DisplayName = "Portugu\u00EAs",
+                EmptyHint = "Solte aqui, Adicionar ou Ctrl+V", NoImage = "Sem imagem",
+                Add = "Adicionar...", Remove = "Remover", Clear = "Limpar",
+                FormatLabel = "Formato", QualityLabel = "Qualid.", MaxSizeLabel = "M\u00E1x", Original = "Original",
+                OpenFolder = "Pasta",
+                ConvertDelete = "Converter && excluir", ConvertDeleteCount = "Converter && excluir ({0})",
+                ConvertKeep = "Converter", ConvertKeepCount = "Converter ({0})",
+                Ready = "Pronto", QueueCount = "{0} na fila", QueueCleared = "Limpo",
+                OpenLocationMenu = "Abrir local", RemoveMenu = "Remover",
+                FolderPickerDesc = "Escolha a pasta", ConfirmTitle = "Confirmar",
+                ConfirmSingleDelete = "Converter para {0} e mover original para a Lixeira?",
+                ConfirmMultiDelete = "Converter {0} imagens para {1} e mover originais para a Lixeira?",
+                ConfirmSingleKeep = "Converter para {0}?", ConfirmMultiKeep = "Converter {0} imagens para {1}?",
+                ConfirmSource = "Origem: ", ConfirmOutput = "Sa\u00EDda:  ", ConfirmMore = "...e mais {0}",
+                ConfirmRecycleNote = "Originais v\u00E3o para a Lixeira ap\u00F3s sucesso.",
+                ConfirmKeepNote = "Os originais ser\u00E3o mantidos.",
+                DoneSummary = "Pronto: {0} -> {1} ({2} -> {3})", DoneWithErrors = "{0} ok, {1} falhas",
+                SelectTitle = "Selecionar imagens", FilterImages = "Imagens", FilterAll = "Todos",
+                SettingsTip = "Configura\u00E7\u00F5es", ThemeLabel = "Tema", Light = "Claro", Dark = "Escuro", LanguageLabel = "Idioma",
+                IcoModeLabel = "Modo ICO", IcoFit = "Ajustar (16-256)", IcoCrop = "Cortar (16-256)", IcoFavicon = "Favicon (16-48)",
+                SaveToLabel = "Pasta sa\u00EDda", SameFolder = "Mesma pasta", CustomFolder = "Escolher pasta...",
+                DeleteCheck = "Excluir original (Lixeira)", Uninstall = "Desinstalar ImgCon",
+                UninstallBody = "Desinstalar ImgCon?\r\n\r\nRemove configura\u00E7\u00F5es e exclui:\r\n{0}"
             },
             new Strings
             {
-                Code = "it",
-                DisplayName = "Italiano",
-                TabConvert = "Converti",
-                TabSettings = "Impostazioni",
-                DropHint = "Trascina immagini qui\r\no clicca per sfogliare\r\n(PNG, JPG, WebP, HEIC, GIF, BMP, TIFF, ICO)",
-                NoImage = "Nessuna immagine selezionata.",
-                Prev = "< Prec.",
-                Next = "Succ. >",
-                Clear = "Pulisci",
-                FormatLabel = "Formato:",
-                SelectImages = "Scegli immagini...",
-                ConvertDelete = "Converti && elimina",
-                ConvertDeleteCount = "Converti && elimina ({0})",
-                ConvertKeep = "Converti",
-                ConvertKeepCount = "Converti ({0})",
-                OpenFolder = "Apri cartella",
-                ReadyHintDelete = "Seleziona o trascina immagini. Gli originali vanno nel Cestino dopo la conversione.",
-                ReadyHintKeep = "Seleziona o trascina immagini. Gli originali verranno mantenuti.",
-                QueueCleared = "Coda svuotata.",
-                QueuedStatus = "{0} immagine/i pronta/e. Controlla l'anteprima e converti.",
-                ModeFit = "adatta",
-                ModeCrop = "ritaglia",
-                DestSame = "stessa cartella",
-                DestCustomMissing = "scegli cartella",
-                FolderPickerDesc = "Scegli la cartella di uscita",
-                ConfirmTitle = "Conferma conversione",
-                ConfirmSingleDelete = "Convertire questa immagine in {0} ed eliminare l'originale?",
-                ConfirmMultiDelete = "Convertire {0} immagini in {1} ed eliminare gli originali?",
-                ConfirmSingleKeep = "Convertire questa immagine in {0}?",
-                ConfirmMultiKeep = "Convertire {0} immagini in {1}?",
-                ConfirmOriginalLabel = "Originale: ",
-                ConfirmOutputLabel = "Output:    ",
-                ConfirmMore = "...e altre {0}",
-                ConfirmRecycleNote = "Gli originali verranno spostati nel Cestino solo dopo il successo.",
-                ConfirmKeepNote = "I file originali verranno mantenuti.",
-                ConvertedSummaryDelete = "{0} immagine/i convertita/e in {1} (originali nel Cestino).",
-                ConvertedSummaryKeep = "{0} immagine/i convertita/e in {1} (originali mantenuti).",
-                ConvertedItemDelete = "OK: {0} (originale nel Cestino)",
-                ConvertedItemKeep = "OK: {0}",
-                ErrorPrefix = "Errore ({0}): {1} [{2}]",
-                OriginalKept = "originale mantenuto",
-                SkippedNotFile = "Ignorato (non \u00E8 un file): ",
-                LoadError = "Impossibile caricare {0}: {1}",
-                PreviewError = "Errore anteprima: ",
-                SelectDialogTitle = "Seleziona immagini",
-                FilterImages = "File immagine",
-                FilterAll = "Tutti i file",
-                ThemeLabel = "Tema",
-                ThemeLight = "Chiaro",
-                ThemeDark = "Scuro",
-                LanguageLabel = "Lingua",
-                ImageFitLabel = "Adattamento ICO",
-                FitOption = "Adatta al quadrato",
-                CropOption = "Ritaglia in quadrato",
-                SaveLocationLabel = "Cartella uscita",
-                SaveSameFolder = "Stessa cartella originale",
-                SaveCustomFolder = "Cartella selezionata",
-                Browse = "Sfoglia...",
-                NoFolderChosen = "(nessuna cartella)",
-                OriginalFileLabel = "Originale",
-                DeleteOriginalCheck = "Elimina originale dopo conversione (Cestino)",
-                SavedNote = "Le impostazioni vengono salvate automaticamente.",
-                UninstallHeading = "Disinstalla",
-                UninstallDesc = "Rimuove ImgCon e le impostazioni salvate da questo laptop.",
-                UninstallButton = "Disinstalla ImgCon",
-                UninstallConfirmTitle = "Disinstalla ImgCon",
-                UninstallConfirmBody = "Disinstallare ImgCon?\r\n\r\nL'app verr\u00E0 chiusa, le impostazioni salvate rimosse e verr\u00E0 eliminato:\r\n{0}",
-                UninstallErrorTitle = "Errore disinstallazione"
+                Code = "it", DisplayName = "Italiano",
+                EmptyHint = "Trascina qui, Aggiungi o Ctrl+V", NoImage = "Nessuna immagine",
+                Add = "Aggiungi...", Remove = "Rimuovi", Clear = "Pulisci",
+                FormatLabel = "Formato", QualityLabel = "Qualit\u00E0", MaxSizeLabel = "Max", Original = "Originale",
+                OpenFolder = "Cartella",
+                ConvertDelete = "Converti && elimina", ConvertDeleteCount = "Converti && elimina ({0})",
+                ConvertKeep = "Converti", ConvertKeepCount = "Converti ({0})",
+                Ready = "Pronto", QueueCount = "{0} in coda", QueueCleared = "Svuotato",
+                OpenLocationMenu = "Apri percorso", RemoveMenu = "Rimuovi",
+                FolderPickerDesc = "Scegli cartella", ConfirmTitle = "Conferma",
+                ConfirmSingleDelete = "Convertire in {0} e spostare l'originale nel Cestino?",
+                ConfirmMultiDelete = "Convertire {0} immagini in {1} e spostare gli originali nel Cestino?",
+                ConfirmSingleKeep = "Convertire in {0}?", ConfirmMultiKeep = "Convertire {0} immagini in {1}?",
+                ConfirmSource = "Origine: ", ConfirmOutput = "Output:  ", ConfirmMore = "...e altre {0}",
+                ConfirmRecycleNote = "Gli originali vanno nel Cestino solo dopo il successo.",
+                ConfirmKeepNote = "Gli originali saranno mantenuti.",
+                DoneSummary = "Fatto: {0} -> {1} ({2} -> {3})", DoneWithErrors = "{0} ok, {1} errori",
+                SelectTitle = "Seleziona immagini", FilterImages = "Immagini", FilterAll = "Tutti",
+                SettingsTip = "Impostazioni", ThemeLabel = "Tema", Light = "Chiaro", Dark = "Scuro", LanguageLabel = "Lingua",
+                IcoModeLabel = "Modo ICO", IcoFit = "Adatta (16-256)", IcoCrop = "Ritaglia (16-256)", IcoFavicon = "Favicon (16-48)",
+                SaveToLabel = "Cartella uscita", SameFolder = "Stessa cartella", CustomFolder = "Scegli cartella...",
+                DeleteCheck = "Elimina originale (Cestino)", Uninstall = "Disinstalla ImgCon",
+                UninstallBody = "Disinstallare ImgCon?\r\n\r\nRimuove le impostazioni ed elimina:\r\n{0}"
             },
             new Strings
             {
-                Code = "zh",
-                DisplayName = "\u4E2D\u6587 (\u7B80\u4F53)",
-                TabConvert = "\u8F6C\u6362",
-                TabSettings = "\u8BBE\u7F6E",
-                DropHint = "\u5C06\u56FE\u7247\u62D6\u5230\u6B64\u5904\r\n\u6216\u70B9\u51FB\u6D4F\u89C8\r\n(PNG, JPG, WebP, HEIC, GIF, BMP, TIFF, ICO)",
-                NoImage = "\u672A\u9009\u62E9\u56FE\u7247\u3002",
-                Prev = "< \u4E0A\u4E00\u5F20",
-                Next = "\u4E0B\u4E00\u5F20 >",
-                Clear = "\u6E05\u7A7A",
-                FormatLabel = "\u8F93\u51FA\u683C\u5F0F:",
-                SelectImages = "\u9009\u62E9\u56FE\u7247...",
-                ConvertDelete = "\u8F6C\u6362\u5E76\u5220\u9664",
-                ConvertDeleteCount = "\u8F6C\u6362\u5E76\u5220\u9664 ({0})",
-                ConvertKeep = "\u8F6C\u6362",
-                ConvertKeepCount = "\u8F6C\u6362 ({0})",
-                OpenFolder = "\u6253\u5F00\u6587\u4EF6\u5939",
-                ReadyHintDelete = "\u9009\u62E9\u6216\u62D6\u5165\u56FE\u7247\u9884\u89C8\u3002\u8F6C\u6362\u540E\u539F\u56FE\u5C06\u79FB\u5165\u56DE\u6536\u7AD9\u3002",
-                ReadyHintKeep = "\u9009\u62E9\u6216\u62D6\u5165\u56FE\u7247\u9884\u89C8\u3002\u8F6C\u6362\u540E\u4FDD\u7559\u539F\u56FE\u3002",
-                QueueCleared = "\u961F\u5217\u5DF2\u6E05\u7A7A\u3002",
-                QueuedStatus = "{0} \u5F20\u56FE\u7247\u5DF2\u5C31\u7EEA\u3002\u786E\u8BA4\u9884\u89C8\u540E\u5F00\u59CB\u8F6C\u6362\u3002",
-                ModeFit = "\u9002\u5E94",
-                ModeCrop = "\u88C1\u526A",
-                DestSame = "\u539F\u6587\u4EF6\u5939",
-                DestCustomMissing = "\u9009\u62E9\u6587\u4EF6\u5939",
-                FolderPickerDesc = "\u9009\u62E9\u8F93\u51FA\u6587\u4EF6\u5939",
-                ConfirmTitle = "\u786E\u8BA4\u8F6C\u6362",
-                ConfirmSingleDelete = "\u5C06\u6B64\u56FE\u7247\u8F6C\u6362\u4E3A {0} \u5E76\u5220\u9664\u539F\u56FE\uFF1F",
-                ConfirmMultiDelete = "\u5C06 {0} \u5F20\u56FE\u7247\u8F6C\u6362\u4E3A {1} \u5E76\u5220\u9664\u539F\u56FE\uFF1F",
-                ConfirmSingleKeep = "\u5C06\u6B64\u56FE\u7247\u8F6C\u6362\u4E3A {0}\uFF1F",
-                ConfirmMultiKeep = "\u5C06 {0} \u5F20\u56FE\u7247\u8F6C\u6362\u4E3A {1}\uFF1F",
-                ConfirmOriginalLabel = "\u539F\u56FE: ",
-                ConfirmOutputLabel = "\u8F93\u51FA: ",
-                ConfirmMore = "...\u53E6\u6709 {0} \u5F20",
-                ConfirmRecycleNote = "\u4EC5\u5728\u8F6C\u6362\u6210\u529F\u540E\u624D\u4F1A\u5C06\u539F\u56FE\u79FB\u5165\u56DE\u6536\u7AD9\u3002",
-                ConfirmKeepNote = "\u539F\u56FE\u5C06\u88AB\u4FDD\u7559\u3002",
-                ConvertedSummaryDelete = "\u5DF2\u5C06 {0} \u5F20\u56FE\u7247\u8F6C\u6362\u4E3A {1}\uFF0C\u539F\u56FE\u5DF2\u79FB\u5165\u56DE\u6536\u7AD9\u3002",
-                ConvertedSummaryKeep = "\u5DF2\u5C06 {0} \u5F20\u56FE\u7247\u8F6C\u6362\u4E3A {1} (\u5DF2\u4FDD\u7559\u539F\u56FE)\u3002",
-                ConvertedItemDelete = "\u6210\u529F: {0} (\u539F\u56FE\u5DF2\u79FB\u5165\u56DE\u6536\u7AD9)",
-                ConvertedItemKeep = "\u6210\u529F: {0}",
-                ErrorPrefix = "\u9519\u8BEF ({0}): {1} [{2}]",
-                OriginalKept = "\u5DF2\u4FDD\u7559\u539F\u56FE",
-                SkippedNotFile = "\u5DF2\u8DF3\u8FC7 (\u975E\u6587\u4EF6): ",
-                LoadError = "\u65E0\u6CD5\u52A0\u8F7D {0}: {1}",
-                PreviewError = "\u9884\u89C8\u9519\u8BEF: ",
-                SelectDialogTitle = "\u9009\u62E9\u56FE\u7247",
-                FilterImages = "\u56FE\u7247\u6587\u4EF6",
-                FilterAll = "\u6240\u6709\u6587\u4EF6",
-                ThemeLabel = "\u4E3B\u9898",
-                ThemeLight = "\u6D45\u8272",
-                ThemeDark = "\u6DF1\u8272",
-                LanguageLabel = "\u8BED\u8A00",
-                ImageFitLabel = "ICO \u9002\u914D",
-                FitOption = "\u9002\u5E94\u6B63\u65B9\u5F62",
-                CropOption = "\u88C1\u526A\u4E3A\u6B63\u65B9\u5F62",
-                SaveLocationLabel = "\u4FDD\u5B58\u4F4D\u7F6E",
-                SaveSameFolder = "\u4E0E\u539F\u56FE\u540C\u6587\u4EF6\u5939",
-                SaveCustomFolder = "\u6307\u5B9A\u6587\u4EF6\u5939",
-                Browse = "\u6D4F\u89C8...",
-                NoFolderChosen = "(\u672A\u9009\u62E9\u6587\u4EF6\u5939)",
-                OriginalFileLabel = "\u539F\u56FE\u5904\u7406",
-                DeleteOriginalCheck = "\u8F6C\u6362\u540E\u5220\u9664\u539F\u56FE (\u56DE\u6536\u7AD9)",
-                SavedNote = "\u8BBE\u7F6E\u4F1A\u81EA\u52A8\u4FDD\u5B58\u3002",
-                UninstallHeading = "\u5378\u8F7D",
-                UninstallDesc = "\u4ECE\u6B64\u7535\u8111\u4E2D\u79FB\u9664 ImgCon \u53CA\u5176\u4FDD\u5B58\u7684\u8BBE\u7F6E\u3002",
-                UninstallButton = "\u5378\u8F7D ImgCon",
-                UninstallConfirmTitle = "\u5378\u8F7D ImgCon",
-                UninstallConfirmBody = "\u786E\u5B9A\u5378\u8F7D ImgCon\uFF1F\r\n\r\n\u8FD9\u5C06\u5173\u95ED\u5E94\u7528\u3001\u5220\u9664\u5DF2\u4FDD\u5B58\u7684\u8BBE\u7F6E\u5E76\u79FB\u9664:\r\n{0}",
-                UninstallErrorTitle = "\u5378\u8F7D\u9519\u8BEF"
+                Code = "zh", DisplayName = "\u4E2D\u6587 (\u7B80\u4F53)",
+                EmptyHint = "\u62D6\u5165\u56FE\u7247\u3001\u6DFB\u52A0\u6216 Ctrl+V", NoImage = "\u65E0\u56FE\u7247",
+                Add = "\u6DFB\u52A0...", Remove = "\u79FB\u9664", Clear = "\u6E05\u7A7A",
+                FormatLabel = "\u683C\u5F0F", QualityLabel = "\u8D28\u91CF", MaxSizeLabel = "\u6700\u5927", Original = "\u539F\u5C3A\u5BF8",
+                OpenFolder = "\u6587\u4EF6\u5939",
+                ConvertDelete = "\u8F6C\u6362\u5E76\u5220\u9664", ConvertDeleteCount = "\u8F6C\u6362\u5E76\u5220\u9664 ({0})",
+                ConvertKeep = "\u8F6C\u6362", ConvertKeepCount = "\u8F6C\u6362 ({0})",
+                Ready = "\u5C31\u7EEA", QueueCount = "\u5DF2\u6DFB\u52A0 {0} \u5F20", QueueCleared = "\u5DF2\u6E05\u7A7A",
+                OpenLocationMenu = "\u6253\u5F00\u4F4D\u7F6E", RemoveMenu = "\u79FB\u9664",
+                FolderPickerDesc = "\u9009\u62E9\u6587\u4EF6\u5939", ConfirmTitle = "\u786E\u8BA4",
+                ConfirmSingleDelete = "\u8F6C\u6362\u4E3A {0} \u5E76\u79FB\u5165\u56DE\u6536\u7AD9\uFF1F",
+                ConfirmMultiDelete = "\u5C06 {0} \u5F20\u8F6C\u6362\u4E3A {1} \u5E76\u79FB\u5165\u56DE\u6536\u7AD9\uFF1F",
+                ConfirmSingleKeep = "\u8F6C\u6362\u4E3A {0}\uFF1F", ConfirmMultiKeep = "\u5C06 {0} \u5F20\u8F6C\u6362\u4E3A {1}\uFF1F",
+                ConfirmSource = "\u6E90: ", ConfirmOutput = "\u8F93\u51FA: ", ConfirmMore = "...\u53E6\u6709 {0} \u5F20",
+                ConfirmRecycleNote = "\u4EC5\u5728\u6210\u529F\u540E\u79FB\u5165\u56DE\u6536\u7AD9\u3002",
+                ConfirmKeepNote = "\u4FDD\u7559\u539F\u56FE\u3002",
+                DoneSummary = "\u5B8C\u6210: {0} -> {1} ({2} -> {3})", DoneWithErrors = "{0} \u6210\u529F, {1} \u5931\u8D25",
+                SelectTitle = "\u9009\u62E9\u56FE\u7247", FilterImages = "\u56FE\u7247", FilterAll = "\u6240\u6709",
+                SettingsTip = "\u8BBE\u7F6E", ThemeLabel = "\u4E3B\u9898", Light = "\u6D45\u8272", Dark = "\u6DF1\u8272", LanguageLabel = "\u8BED\u8A00",
+                IcoModeLabel = "ICO \u6A21\u5F0F", IcoFit = "\u9002\u5E94 (16-256)", IcoCrop = "\u88C1\u526A (16-256)", IcoFavicon = "Favicon (16-48)",
+                SaveToLabel = "\u8F93\u51FA\u6587\u4EF6\u5939", SameFolder = "\u540C\u76EE\u5F55", CustomFolder = "\u9009\u62E9\u6587\u4EF6\u5939...",
+                DeleteCheck = "\u5220\u9664\u539F\u56FE (\u56DE\u6536\u7AD9)", Uninstall = "\u5378\u8F7D ImgCon",
+                UninstallBody = "\u5378\u8F7D ImgCon\uFF1F\r\n\r\n\u5220\u9664\u8BBE\u7F6E\u5E76\u79FB\u9664:\r\n{0}"
             },
             new Strings
             {
-                Code = "ja",
-                DisplayName = "\u65E5\u672C\u8A9E",
-                TabConvert = "\u5909\u63DB",
-                TabSettings = "\u8A2D\u5B9A",
-                DropHint = "\u753B\u50CF\u3092\u3053\u3053\u306B\u30C9\u30ED\u30C3\u30D7\r\n\u307E\u305F\u306F\u30AF\u30EA\u30C3\u30AF\u3057\u3066\u9078\u629E\r\n(PNG, JPG, WebP, HEIC, GIF, BMP, TIFF, ICO)",
-                NoImage = "\u753B\u50CF\u304C\u9078\u629E\u3055\u308C\u3066\u3044\u307E\u305B\u3093\u3002",
-                Prev = "< \u524D\u3078",
-                Next = "\u6B21\u3078 >",
-                Clear = "\u30AF\u30EA\u30A2",
-                FormatLabel = "\u51FA\u529B\u5F62\u5F0F:",
-                SelectImages = "\u753B\u50CF\u3092\u9078\u629E...",
-                ConvertDelete = "\u5909\u63DB\u3057\u3066\u524A\u9664",
-                ConvertDeleteCount = "\u5909\u63DB\u3057\u3066\u524A\u9664 ({0})",
-                ConvertKeep = "\u5909\u63DB",
-                ConvertKeepCount = "\u5909\u63DB ({0})",
-                OpenFolder = "\u30D5\u30A9\u30EB\u30C0\u3092\u958B\u304F",
-                ReadyHintDelete = "\u753B\u50CF\u3092\u9078\u629E\u307E\u305F\u306F\u30C9\u30ED\u30C3\u30D7\u3057\u3066\u30D7\u30EC\u30D3\u30E5\u30FC\u3002\u5909\u63DB\u5F8C\u3001\u5143\u30D5\u30A1\u30A4\u30EB\u306F\u3054\u307F\u7BB1\u3078\u79FB\u52D5\u3055\u308C\u307E\u3059\u3002",
-                ReadyHintKeep = "\u753B\u50CF\u3092\u9078\u629E\u307E\u305F\u306F\u30C9\u30ED\u30C3\u30D7\u3057\u3066\u30D7\u30EC\u30D3\u30E5\u30FC\u3002\u5143\u30D5\u30A1\u30A4\u30EB\u306F\u4FDD\u6301\u3055\u308C\u307E\u3059\u3002",
-                QueueCleared = "\u30AD\u30E5\u30FC\u3092\u30AF\u30EA\u30A2\u3057\u307E\u3057\u305F\u3002",
-                QueuedStatus = "{0} \u4EF6\u306E\u753B\u50CF\u304C\u6E96\u5099\u5B8C\u4E86\u3002\u30D7\u30EC\u30D3\u30E5\u30FC\u3092\u78BA\u8A8D\u3057\u3066\u5909\u63DB\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
-                ModeFit = "\u30D5\u30A3\u30C3\u30C8",
-                ModeCrop = "\u5207\u308A\u629C\u304D",
-                DestSame = "\u540C\u3058\u30D5\u30A9\u30EB\u30C0",
-                DestCustomMissing = "\u30D5\u30A9\u30EB\u30C0\u9078\u629E",
-                FolderPickerDesc = "\u51FA\u529B\u30D5\u30A9\u30EB\u30C0\u3092\u9078\u629E",
-                ConfirmTitle = "\u5909\u63DB\u306E\u78BA\u8A8D",
-                ConfirmSingleDelete = "\u3053\u306E\u753B\u50CF\u3092 {0} \u306B\u5909\u63DB\u3057\u3001\u5143\u30D5\u30A1\u30A4\u30EB\u3092\u524A\u9664\u3057\u307E\u3059\u304B\uFF1F",
-                ConfirmMultiDelete = "{0} \u4EF6\u306E\u753B\u50CF\u3092 {1} \u306B\u5909\u63DB\u3057\u3001\u5143\u30D5\u30A1\u30A4\u30EB\u3092\u524A\u9664\u3057\u307E\u3059\u304B\uFF1F",
-                ConfirmSingleKeep = "\u3053\u306E\u753B\u50CF\u3092 {0} \u306B\u5909\u63DB\u3057\u307E\u3059\u304B\uFF1F",
-                ConfirmMultiKeep = "{0} \u4EF6\u306E\u753B\u50CF\u3092 {1} \u306B\u5909\u63DB\u3057\u307E\u3059\u304B\uFF1F",
-                ConfirmOriginalLabel = "\u5143\u30D5\u30A1\u30A4\u30EB: ",
-                ConfirmOutputLabel = "\u51FA\u529B\u5148:     ",
-                ConfirmMore = "...\u4ED6 {0} \u4EF6",
-                ConfirmRecycleNote = "\u5909\u63DB\u306B\u6210\u529F\u3057\u305F\u5834\u5408\u306E\u307F\u3001\u5143\u30D5\u30A1\u30A4\u30EB\u304C\u3054\u307F\u7BB1\u306B\u79FB\u52D5\u3055\u308C\u307E\u3059\u3002",
+                Code = "ja", DisplayName = "\u65E5\u672C\u8A9E",
+                EmptyHint = "\u30C9\u30ED\u30C3\u30D7\u3001\u8FFD\u52A0\u3001\u307E\u305F\u306F Ctrl+V", NoImage = "\u753B\u50CF\u306A\u3057",
+                Add = "\u8FFD\u52A0...", Remove = "\u524A\u9664", Clear = "\u30AF\u30EA\u30A2",
+                FormatLabel = "\u5F62\u5F0F", QualityLabel = "\u54C1\u8CEA", MaxSizeLabel = "\u6700\u5927", Original = "\u5143\u30B5\u30A4\u30BA",
+                OpenFolder = "\u30D5\u30A9\u30EB\u30C0",
+                ConvertDelete = "\u5909\u63DB\u3057\u3066\u524A\u9664", ConvertDeleteCount = "\u5909\u63DB\u3057\u3066\u524A\u9664 ({0})",
+                ConvertKeep = "\u5909\u63DB", ConvertKeepCount = "\u5909\u63DB ({0})",
+                Ready = "\u6E96\u5099\u5B8C\u4E86", QueueCount = "{0} \u4EF6", QueueCleared = "\u30AF\u30EA\u30A2",
+                OpenLocationMenu = "\u5834\u6240\u3092\u958B\u304F", RemoveMenu = "\u524A\u9664",
+                FolderPickerDesc = "\u30D5\u30A9\u30EB\u30C0\u3092\u9078\u629E", ConfirmTitle = "\u78BA\u8A8D",
+                ConfirmSingleDelete = "{0} \u306B\u5909\u63DB\u3057\u3066\u3054\u307F\u7BB1\u3078\u79FB\u52D5\u3057\u307E\u3059\u304B\uFF1F",
+                ConfirmMultiDelete = "{0} \u4EF6\u3092 {1} \u306B\u5909\u63DB\u3057\u3066\u3054\u307F\u7BB1\u3078\u79FB\u52D5\u3057\u307E\u3059\u304B\uFF1F",
+                ConfirmSingleKeep = "{0} \u306B\u5909\u63DB\u3057\u307E\u3059\u304B\uFF1F", ConfirmMultiKeep = "{0} \u4EF6\u3092 {1} \u306B\u5909\u63DB\u3057\u307E\u3059\u304B\uFF1F",
+                ConfirmSource = "\u5143: ", ConfirmOutput = "\u51FA\u529B: ", ConfirmMore = "...\u4ED6 {0} \u4EF6",
+                ConfirmRecycleNote = "\u6210\u529F\u5F8C\u306E\u307F\u3054\u307F\u7BB1\u3078\u79FB\u52D5\u3055\u308C\u307E\u3059\u3002",
                 ConfirmKeepNote = "\u5143\u30D5\u30A1\u30A4\u30EB\u306F\u4FDD\u6301\u3055\u308C\u307E\u3059\u3002",
-                ConvertedSummaryDelete = "{0} \u4EF6\u3092 {1} \u306B\u5909\u63DB\u3057\u3001\u5143\u30D5\u30A1\u30A4\u30EB\u3092\u3054\u307F\u7BB1\u306B\u79FB\u52D5\u3057\u307E\u3057\u305F\u3002",
-                ConvertedSummaryKeep = "{0} \u4EF6\u3092 {1} \u306B\u5909\u63DB\u3057\u307E\u3057\u305F (\u5143\u30D5\u30A1\u30A4\u30EB\u4FDD\u6301)\u3002",
-                ConvertedItemDelete = "OK: {0} (\u5143\u30D5\u30A1\u30A4\u30EB\u306F\u3054\u307F\u7BB1\u3078)",
-                ConvertedItemKeep = "OK: {0}",
-                ErrorPrefix = "\u30A8\u30E9\u30FC ({0}): {1} [{2}]",
-                OriginalKept = "\u5143\u30D5\u30A1\u30A4\u30EB\u4FDD\u6301",
-                SkippedNotFile = "\u30B9\u30AD\u30C3\u30D7 (\u30D5\u30A1\u30A4\u30EB\u3067\u306F\u3042\u308A\u307E\u305B\u3093): ",
-                LoadError = "{0} \u3092\u8AAD\u307F\u8FBC\u3081\u307E\u305B\u3093\u3067\u3057\u305F: {1}",
-                PreviewError = "\u30D7\u30EC\u30D3\u30E5\u30FC\u30A8\u30E9\u30FC: ",
-                SelectDialogTitle = "\u753B\u50CF\u3092\u9078\u629E",
-                FilterImages = "\u753B\u50CF\u30D5\u30A1\u30A4\u30EB",
-                FilterAll = "\u3059\u3079\u3066\u306E\u30D5\u30A1\u30A4\u30EB",
-                ThemeLabel = "\u30C6\u30FC\u30DE",
-                ThemeLight = "\u30E9\u30A4\u30C8",
-                ThemeDark = "\u30C0\u30FC\u30AF",
-                LanguageLabel = "\u8A00\u8A9E",
-                ImageFitLabel = "ICO \u30D5\u30A3\u30C3\u30C8",
-                FitOption = "\u6B63\u65B9\u5F62\u306B\u53CE\u3081\u308B",
-                CropOption = "\u6B63\u65B9\u5F62\u306B\u5207\u308A\u629C\u304F",
-                SaveLocationLabel = "\u4FDD\u5B58\u5148",
-                SaveSameFolder = "\u5143\u3068\u540C\u3058\u30D5\u30A9\u30EB\u30C0",
-                SaveCustomFolder = "\u6307\u5B9A\u3057\u305F\u30D5\u30A9\u30EB\u30C0",
-                Browse = "\u53C2\u7167...",
-                NoFolderChosen = "(\u30D5\u30A9\u30EB\u30C0\u672A\u9078\u629E)",
-                OriginalFileLabel = "\u5143\u30D5\u30A1\u30A4\u30EB",
-                DeleteOriginalCheck = "\u5909\u63DB\u5F8C\u306B\u5143\u30D5\u30A1\u30A4\u30EB\u3092\u524A\u9664 (\u3054\u307F\u7BB1)",
-                SavedNote = "\u8A2D\u5B9A\u306F\u81EA\u52D5\u7684\u306B\u4FDD\u5B58\u3055\u308C\u307E\u3059\u3002",
-                UninstallHeading = "\u30A2\u30F3\u30A4\u30F3\u30B9\u30C8\u30FC\u30EB",
-                UninstallDesc = "ImgCon \u3068\u4FDD\u5B58\u6E08\u307F\u8A2D\u5B9A\u3092\u3053\u306E PC \u304B\u3089\u524A\u9664\u3057\u307E\u3059\u3002",
-                UninstallButton = "ImgCon \u3092\u30A2\u30F3\u30A4\u30F3\u30B9\u30C8\u30FC\u30EB",
-                UninstallConfirmTitle = "ImgCon \u306E\u30A2\u30F3\u30A4\u30F3\u30B9\u30C8\u30FC\u30EB",
-                UninstallConfirmBody = "ImgCon \u3092\u30A2\u30F3\u30A4\u30F3\u30B9\u30C8\u30FC\u30EB\u3057\u307E\u3059\u304B\uFF1F\r\n\r\n\u30A2\u30D7\u30EA\u3092\u7D42\u4E86\u3057\u3001\u4FDD\u5B58\u6E08\u307F\u8A2D\u5B9A\u3068\u4EE5\u4E0B\u3092\u524A\u9664\u3057\u307E\u3059:\r\n{0}",
-                UninstallErrorTitle = "\u30A2\u30F3\u30A4\u30F3\u30B9\u30C8\u30FC\u30EB\u30A8\u30E9\u30FC"
+                DoneSummary = "\u5B8C\u4E86: {0} -> {1} ({2} -> {3})", DoneWithErrors = "{0} \u6210\u529F, {1} \u5931\u6557",
+                SelectTitle = "\u753B\u50CF\u3092\u9078\u629E", FilterImages = "\u753B\u50CF", FilterAll = "\u3059\u3079\u3066",
+                SettingsTip = "\u8A2D\u5B9A", ThemeLabel = "\u30C6\u30FC\u30DE", Light = "\u30E9\u30A4\u30C8", Dark = "\u30C0\u30FC\u30AF", LanguageLabel = "\u8A00\u8A9E",
+                IcoModeLabel = "ICO \u30E2\u30FC\u30C9", IcoFit = "\u30D5\u30A3\u30C3\u30C8 (16-256)", IcoCrop = "\u5207\u308A\u629C\u304D (16-256)", IcoFavicon = "Favicon (16-48)",
+                SaveToLabel = "\u51FA\u529B\u5148", SameFolder = "\u540C\u3058\u30D5\u30A9\u30EB\u30C0", CustomFolder = "\u30D5\u30A9\u30EB\u30C0\u9078\u629E...",
+                DeleteCheck = "\u5143\u3092\u524A\u9664 (\u3054\u307F\u7BB1)", Uninstall = "ImgCon \u3092\u30A2\u30F3\u30A4\u30F3\u30B9\u30C8\u30FC\u30EB",
+                UninstallBody = "ImgCon \u3092\u30A2\u30F3\u30A4\u30F3\u30B9\u30C8\u30FC\u30EB\u3057\u307E\u3059\u304B\uFF1F\r\n\r\n\u8A2D\u5B9A\u3068\u4EE5\u4E0B\u3092\u524A\u9664:\r\n{0}"
             }
         };
 
-        public static Strings[] GetAll()
-        {
-            return All;
-        }
+        public static Strings[] GetAll() { return All; }
 
         public static Strings GetByCode(string code)
         {
             if (!string.IsNullOrEmpty(code))
             {
                 for (int i = 0; i < All.Length; i++)
-                {
                     if (string.Equals(All[i].Code, code, StringComparison.OrdinalIgnoreCase))
                         return All[i];
-                }
             }
             return All[0];
-        }
-    }
-
-    public class OutputFormatItem
-    {
-        public string Extension;
-        public string Label;
-
-        public OutputFormatItem(string ext, string label)
-        {
-            Extension = ext;
-            Label = label;
-        }
-
-        public override string ToString()
-        {
-            return Label;
         }
     }
 
@@ -915,18 +645,24 @@ namespace ImgCon
     {
         public bool DarkMode = false;
         public string Language = "en";
-        public bool CropToSquare = false;
+        public int IcoMode = 0;
         public bool UseCustomOutputDir = false;
         public string CustomOutputDir = "";
         public bool DeleteOriginal = true;
         public string OutputFormat = ".ico";
+        public int JpegQuality = 92;
+        public int ResizeMax = 0;
 
         private const string RegPath = @"Software\ImgCon";
-        private static readonly string[] OldRegPaths = new string[]
+        private static readonly string[] OldRegPaths = new string[] { @"Software\Image2Icon", @"Software\ImageToIco" };
+
+        public bool CropIco { get { return IcoMode == 1; } }
+
+        public int[] GetIcoSizes()
         {
-            @"Software\Image2Icon",
-            @"Software\ImageToIco"
-        };
+            if (IcoMode == 2) return new int[] { 16, 32, 48 };
+            return new int[] { 16, 24, 32, 48, 64, 128, 256 };
+        }
 
         public static AppSettings Load()
         {
@@ -942,31 +678,33 @@ namespace ImgCon
                         if (key != null) break;
                     }
                 }
-
                 if (key != null)
                 {
                     using (key)
                     {
                         object dm = key.GetValue("DarkMode");
                         if (dm is int) s.DarkMode = ((int)dm) == 1;
-
                         object lg = key.GetValue("Language");
                         if (lg is string) s.Language = (string)lg;
-
-                        object crop = key.GetValue("CropToSquare");
-                        if (crop is int) s.CropToSquare = ((int)crop) == 1;
-
-                        object useCustom = key.GetValue("UseCustomOutputDir");
-                        if (useCustom is int) s.UseCustomOutputDir = ((int)useCustom) == 1;
-
-                        object customDir = key.GetValue("CustomOutputDir");
-                        if (customDir is string) s.CustomOutputDir = (string)customDir;
-
+                        object im = key.GetValue("IcoMode");
+                        if (im is int && (int)im >= 0 && (int)im <= 2) s.IcoMode = (int)im;
+                        else
+                        {
+                            object crop = key.GetValue("CropToSquare");
+                            if (crop is int && ((int)crop) == 1) s.IcoMode = 1;
+                        }
+                        object uc = key.GetValue("UseCustomOutputDir");
+                        if (uc is int) s.UseCustomOutputDir = ((int)uc) == 1;
+                        object cd = key.GetValue("CustomOutputDir");
+                        if (cd is string) s.CustomOutputDir = (string)cd;
                         object del = key.GetValue("DeleteOriginal");
                         if (del is int) s.DeleteOriginal = ((int)del) == 1;
-
                         object fmt = key.GetValue("OutputFormat");
                         if (fmt is string && !string.IsNullOrEmpty((string)fmt)) s.OutputFormat = (string)fmt;
+                        object jq = key.GetValue("JpegQuality");
+                        if (jq is int && (int)jq >= 10 && (int)jq <= 100) s.JpegQuality = (int)jq;
+                        object rm = key.GetValue("ResizeMax");
+                        if (rm is int && (int)rm >= 0) s.ResizeMax = (int)rm;
                     }
                 }
             }
@@ -984,11 +722,13 @@ namespace ImgCon
                     {
                         key.SetValue("DarkMode", DarkMode ? 1 : 0, RegistryValueKind.DWord);
                         key.SetValue("Language", Language ?? "en", RegistryValueKind.String);
-                        key.SetValue("CropToSquare", CropToSquare ? 1 : 0, RegistryValueKind.DWord);
+                        key.SetValue("IcoMode", IcoMode, RegistryValueKind.DWord);
                         key.SetValue("UseCustomOutputDir", UseCustomOutputDir ? 1 : 0, RegistryValueKind.DWord);
                         key.SetValue("CustomOutputDir", CustomOutputDir ?? "", RegistryValueKind.String);
                         key.SetValue("DeleteOriginal", DeleteOriginal ? 1 : 0, RegistryValueKind.DWord);
                         key.SetValue("OutputFormat", OutputFormat ?? ".ico", RegistryValueKind.String);
+                        key.SetValue("JpegQuality", JpegQuality, RegistryValueKind.DWord);
+                        key.SetValue("ResizeMax", ResizeMax, RegistryValueKind.DWord);
                     }
                 }
             }
@@ -999,734 +739,447 @@ namespace ImgCon
         {
             try { Registry.CurrentUser.DeleteSubKeyTree(RegPath, false); } catch { }
             for (int i = 0; i < OldRegPaths.Length; i++)
-            {
                 try { Registry.CurrentUser.DeleteSubKeyTree(OldRegPaths[i], false); } catch { }
-            }
         }
     }
 
     public class MainForm : Form
     {
-        private const string AppName = "ImgCon";
+        public const string AppName = "ImgCon";
+        public const string AppVersion = "v1.2";
         private const string GitHubUrl = "https://github.com/t00fryd";
         private const string WebsiteUrl = "https://www.toofryd.com";
-        private const int PreviewSize = 196;
+        private const int PreviewSize = 180;
 
-        private static readonly int[] IconSizes = new int[] { 16, 24, 32, 48, 64, 128, 256 };
-        private static readonly OutputFormatItem[] Formats = new OutputFormatItem[]
-        {
-            new OutputFormatItem(".ico", "ICO (multi-size icon)"),
-            new OutputFormatItem(".png", "PNG (lossless, alpha)"),
-            new OutputFormatItem(".jpg", "JPG (photo, small size)"),
-            new OutputFormatItem(".bmp", "BMP (uncompressed)"),
-            new OutputFormatItem(".tiff", "TIFF (lossless)"),
-            new OutputFormatItem(".gif", "GIF")
-        };
+        private static readonly string[] FormatExts = new string[] { ".ico", ".png", ".jpg", ".bmp", ".tiff", ".gif" };
+        private static readonly string[] FormatLabels = new string[] { "ICO", "PNG", "JPG", "BMP", "TIFF", "GIF" };
+        private static readonly int[] QualityValues = new int[] { 100, 92, 85, 75, 60 };
+        private static readonly int[] ResizeValues = new int[] { 0, 1024, 512, 256, 128, 64 };
 
-        // Top tab bar
-        private readonly DoubleBufferedPanel tabBar;
-        private readonly Button tabConvertBtn;
-        private readonly Button tabSettingsBtn;
-        private readonly Panel tabUnderline;
-        private readonly Panel tabDivider;
-
-        // Views
-        private readonly DoubleBufferedPanel convertPanel;
-        private readonly DoubleBufferedPanel settingsPanel;
-
-        // Convert controls
-        private readonly DoubleBufferedPanel previewFrame;
-        private readonly PictureBox previewBox;
-        private readonly DoubleBufferedPanel dropPanel;
-        private readonly Label dropLabel;
-        private readonly Label fileInfoLabel;
-        private readonly ThemedButton prevButton;
-        private readonly ThemedButton nextButton;
-        private readonly ThemedButton clearButton;
-        private readonly Label formatLabel;
-        private readonly ThemedComboBox formatCombo;
-        private readonly ThemedButton selectButton;
-        private readonly ThemedButton convertButton;
-        private readonly ThemedButton openFolderButton;
-        private readonly DoubleBufferedPanel statusFrame;
-        private readonly TextBox statusBox;
-
-        // Settings controls
-        private readonly Label themeLabel;
-        private readonly ThemedComboBox themeCombo;
-        private readonly Label languageLabel;
-        private readonly ThemedComboBox languageCombo;
-        private readonly Label imageFitLabel;
-        private readonly ThemedComboBox imageFitCombo;
-        private readonly Label saveLocationLabel;
-        private readonly ThemedComboBox saveLocationCombo;
-        private readonly DoubleBufferedPanel customPathFrame;
-        private readonly TextBox customPathBox;
-        private readonly ThemedButton browseFolderBtn;
-        private readonly Label originalFileLabel;
-        private readonly CheckBox deleteOriginalCheck;
-        private readonly Label savedNoteLabel;
-        private readonly Panel settingsDivider;
-        private readonly Label uninstallHeadingLabel;
-        private readonly Label uninstallDescLabel;
-        private readonly Button uninstallButton;
-
-        // Footer bar
-        private readonly DoubleBufferedPanel footerBar;
-        private readonly Panel footerDivider;
-        private readonly Label footerBrandLabel;
-        private readonly Label footerDotLabel;
-        private readonly LinkLabel githubLink;
-        private readonly LinkLabel websiteLink;
-        private readonly ToolTip linkToolTip;
-
-        // State
         private readonly AppSettings settings;
-        private readonly List<string> pendingFiles = new List<string>();
-        private readonly Dictionary<string, BitmapSource> previewCache = new Dictionary<string, BitmapSource>(StringComparer.OrdinalIgnoreCase);
-        private int currentIndex = -1;
+        private readonly List<QueueItem> queue = new List<QueueItem>();
+        private readonly ToolTip tip;
+        private readonly Bitmap smallLogoBmp;
+
+        // Top toolbar + anchored corner gear
+        private readonly Panel topBar, topDivider;
+        private readonly GearButton gearBtn;
+        private readonly ThemedButton addButton, removeButton, clearButton;
+        private readonly Label formatLabel, qualityLabel, maxSizeLabel;
+        private readonly ThemedComboBox formatCombo, qualityCombo, maxSizeCombo;
+
+        // Anchored settings dropdown menu (cannot move, strictly tied to gearBtn)
+        private readonly ContextMenuStrip settingsMenu;
+        private readonly ToolStripMenuItem menuTheme, menuThemeLight, menuThemeDark;
+        private readonly ToolStripMenuItem menuLang;
+        private readonly ToolStripMenuItem menuIco, menuIcoFit, menuIcoCrop, menuIcoFav;
+        private readonly ToolStripMenuItem menuSave, menuSaveSame, menuSaveCustom;
+        private readonly ToolStripMenuItem menuDeleteOrig, menuUninstall;
+
+        // Main workspace
+        private readonly Panel previewFrame, queueFrame;
+        private readonly PictureBox previewBox;
+        private readonly Label previewMetaLabel, queueEmptyLabel, statusLabel;
+        private readonly ListBox queueList;
+        private readonly ContextMenuStrip queueMenu;
+        private readonly ToolStripMenuItem menuOpenLoc, menuRemove;
+        private readonly ProgressBar progressBar;
+        private readonly ThemedButton openFolderButton, convertButton;
+
+        // Footer
+        private readonly Panel footerBar, footerDivider;
+        private readonly PictureBox footerLogo;
+        private readonly Label footerVerLabel, footerDot;
+        private readonly LinkLabel githubLink, websiteLink;
+
         private string lastOutputFolder = null;
-        private bool isSettingsTab = false;
-        private bool statusHasCustomLog = false;
+        private bool hasCustomStatus = false;
         private bool initializing = true;
-        private System.Drawing.Color dropBorderColor = System.Drawing.Color.Gray;
         private Strings lang;
 
         public MainForm(string[] initialFiles)
         {
             DoubleBuffered = true;
-            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+            KeyPreview = true;
 
             settings = AppSettings.Load();
             lang = Localization.GetByCode(settings.Language);
 
             Text = AppName;
+            Icon appIcon = null;
             try
             {
-                Icon = System.Drawing.Icon.ExtractAssociatedIcon(System.Windows.Forms.Application.ExecutablePath);
+                appIcon = System.Drawing.Icon.ExtractAssociatedIcon(System.Windows.Forms.Application.ExecutablePath);
+                Icon = appIcon;
             }
             catch { }
+
+            smallLogoBmp = RenderLogo(appIcon, 18);
+
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new System.Drawing.Size(620, 526);
-            MinimumSize = new System.Drawing.Size(560, 488);
-            Font = new Font("Segoe UI", 9.5f);
+            ClientSize = new System.Drawing.Size(618, 358);
+            MinimumSize = new System.Drawing.Size(596, 338);
+            Font = new Font("Segoe UI", 9f);
             AllowDrop = true;
             DragEnter += OnDragEnter;
             DragDrop += OnDragDrop;
+            KeyDown += OnFormKeyDown;
 
-            // --- Tab Bar ---
-            tabBar = new DoubleBufferedPanel { Dock = DockStyle.Top, Height = 40 };
+            tip = new ToolTip();
 
-            tabConvertBtn = new Button
+            // --- Anchored Settings Dropdown Menu ---
+            settingsMenu = new ContextMenuStrip { ShowImageMargin = true, ShowCheckMargin = true };
+            settingsMenu.Opened += (s, e) => { gearBtn.MenuOpen = true; gearBtn.Invalidate(); UpdateSettingsMenuChecks(); };
+            settingsMenu.Closed += (s, e) => { gearBtn.MenuOpen = false; gearBtn.Invalidate(); };
+
+            menuTheme = new ToolStripMenuItem();
+            menuThemeLight = new ToolStripMenuItem();
+            menuThemeLight.Click += (s, e) => { settings.DarkMode = false; settings.Save(); ApplyTheme(); UpdateSettingsMenuChecks(); };
+            menuThemeDark = new ToolStripMenuItem();
+            menuThemeDark.Click += (s, e) => { settings.DarkMode = true; settings.Save(); ApplyTheme(); UpdateSettingsMenuChecks(); };
+            menuTheme.DropDownItems.AddRange(new ToolStripItem[] { menuThemeLight, menuThemeDark });
+
+            menuLang = new ToolStripMenuItem();
+            Strings[] allLangs = Localization.GetAll();
+            for (int i = 0; i < allLangs.Length; i++)
             {
-                Location = new System.Drawing.Point(0, 0),
-                Size = new System.Drawing.Size(134, 37),
-                FlatStyle = FlatStyle.Flat,
-                Cursor = System.Windows.Forms.Cursors.Hand,
-                TabStop = false
-            };
-            tabConvertBtn.FlatAppearance.BorderSize = 0;
-            tabConvertBtn.Click += (s, e) => SwitchTab(false);
+                string code = allLangs[i].Code;
+                var li = new ToolStripMenuItem(allLangs[i].DisplayName) { Tag = code };
+                li.Click += (s, e) =>
+                {
+                    settings.Language = (string)((ToolStripMenuItem)s).Tag;
+                    lang = Localization.GetByCode(settings.Language);
+                    settings.Save();
+                    ApplyLanguage();
+                    UpdateSettingsMenuChecks();
+                };
+                menuLang.DropDownItems.Add(li);
+            }
 
-            tabSettingsBtn = new Button
+            menuIco = new ToolStripMenuItem();
+            menuIcoFit = new ToolStripMenuItem();
+            menuIcoFit.Click += (s, e) => { settings.IcoMode = 0; settings.Save(); RefreshPreview(); UpdateSettingsMenuChecks(); };
+            menuIcoCrop = new ToolStripMenuItem();
+            menuIcoCrop.Click += (s, e) => { settings.IcoMode = 1; settings.Save(); RefreshPreview(); UpdateSettingsMenuChecks(); };
+            menuIcoFav = new ToolStripMenuItem();
+            menuIcoFav.Click += (s, e) => { settings.IcoMode = 2; settings.Save(); RefreshPreview(); UpdateSettingsMenuChecks(); };
+            menuIco.DropDownItems.AddRange(new ToolStripItem[] { menuIcoFit, menuIcoCrop, menuIcoFav });
+
+            menuSave = new ToolStripMenuItem();
+            menuSaveSame = new ToolStripMenuItem();
+            menuSaveSame.Click += (s, e) => { settings.UseCustomOutputDir = false; settings.Save(); UpdateSettingsMenuChecks(); };
+            menuSaveCustom = new ToolStripMenuItem();
+            menuSaveCustom.Click += (s, e) => PickOutputFolder();
+            menuSave.DropDownItems.AddRange(new ToolStripItem[] { menuSaveSame, menuSaveCustom });
+
+            menuDeleteOrig = new ToolStripMenuItem();
+            menuDeleteOrig.Click += (s, e) => { settings.DeleteOriginal = !settings.DeleteOriginal; settings.Save(); UpdateControls(); UpdateSettingsMenuChecks(); };
+
+            menuUninstall = new ToolStripMenuItem();
+            menuUninstall.Click += (s, e) => DoUninstall();
+
+            settingsMenu.Items.AddRange(new ToolStripItem[]
             {
-                Location = new System.Drawing.Point(134, 0),
-                Size = new System.Drawing.Size(134, 37),
-                FlatStyle = FlatStyle.Flat,
-                Cursor = System.Windows.Forms.Cursors.Hand,
-                TabStop = false
-            };
-            tabSettingsBtn.FlatAppearance.BorderSize = 0;
-            tabSettingsBtn.Click += (s, e) => SwitchTab(true);
+                menuTheme,
+                menuLang,
+                menuIco,
+                menuSave,
+                new ToolStripSeparator(),
+                menuDeleteOrig,
+                new ToolStripSeparator(),
+                menuUninstall
+            });
 
-            tabUnderline = new Panel
-            {
-                Location = new System.Drawing.Point(0, 37),
-                Size = new System.Drawing.Size(134, 2)
-            };
+            // --- Top Toolbar with corner Settings Gear ---
+            topBar = new Panel { Dock = DockStyle.Top, Height = 38 };
+            topDivider = new Panel { Dock = DockStyle.Bottom, Height = 1 };
 
-            tabDivider = new Panel { Dock = DockStyle.Bottom, Height = 1 };
+            var barGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+            barGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            barGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 38f));
+            barGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-            tabBar.Controls.Add(tabConvertBtn);
-            tabBar.Controls.Add(tabSettingsBtn);
-            tabBar.Controls.Add(tabUnderline);
-            tabBar.Controls.Add(tabDivider);
-
-            // --- Convert Panel ---
-            convertPanel = new DoubleBufferedPanel
+            var toolsFlow = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                Padding = new Padding(16),
-                AllowDrop = true
-            };
-            convertPanel.DragEnter += OnDragEnter;
-            convertPanel.DragDrop += OnDragDrop;
-
-            var convertGrid = new DoubleBufferedTableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 1,
-                RowCount = 4,
+                FlowDirection = System.Windows.Forms.FlowDirection.LeftToRight,
+                WrapContents = false,
+                Padding = new Padding(10, 6, 4, 0),
                 Margin = new Padding(0)
             };
-            convertGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            convertGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 212f));
-            convertGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
-            convertGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 48f));
-            convertGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-            // Row 0: Preview | Drop + Info + Nav
-            var topRow = new DoubleBufferedTableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 2,
-                RowCount = 1,
-                Margin = new Padding(0)
-            };
-            topRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, PreviewSize + 18f));
-            topRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            topRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            addButton = new ThemedButton { Size = new System.Drawing.Size(66, 25), Margin = new Padding(0, 0, 4, 0) };
+            addButton.Click += OnAddClick;
+            removeButton = new ThemedButton { Size = new System.Drawing.Size(64, 25), Margin = new Padding(0, 0, 4, 0), Enabled = false };
+            removeButton.Click += (s, e) => RemoveSelected();
+            clearButton = new ThemedButton { Size = new System.Drawing.Size(54, 25), Margin = new Padding(0, 0, 12, 0), Enabled = false };
+            clearButton.Click += (s, e) => ClearQueue();
 
-            previewFrame = new DoubleBufferedPanel
+            formatLabel = new Label { AutoSize = true, Margin = new Padding(0, 4, 4, 0) };
+            formatCombo = new ThemedComboBox { Width = 66, Margin = new Padding(0, 1, 10, 0) };
+            int fmtIdx = 0;
+            for (int i = 0; i < FormatExts.Length; i++)
             {
-                Width = PreviewSize + 2,
-                Height = PreviewSize + 2,
-                Padding = new Padding(1),
-                Margin = new Padding(0, 0, 16, 0),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left,
-                AllowDrop = true
+                formatCombo.Items.Add(FormatLabels[i]);
+                if (string.Equals(FormatExts[i], settings.OutputFormat, StringComparison.OrdinalIgnoreCase)) fmtIdx = i;
+            }
+            formatCombo.SelectedIndex = fmtIdx;
+            formatCombo.SelectedIndexChanged += (s, e) =>
+            {
+                if (initializing || formatCombo.SelectedIndex < 0) return;
+                settings.OutputFormat = FormatExts[formatCombo.SelectedIndex];
+                settings.Save();
+                UpdateFormatOptionStates();
+                RefreshPreview();
             };
+
+            qualityLabel = new Label { AutoSize = true, Margin = new Padding(0, 4, 4, 0) };
+            qualityCombo = new ThemedComboBox { Width = 50, Margin = new Padding(0, 1, 10, 0) };
+            int qIdx = 1;
+            for (int i = 0; i < QualityValues.Length; i++)
+            {
+                qualityCombo.Items.Add(QualityValues[i].ToString());
+                if (QualityValues[i] == settings.JpegQuality) qIdx = i;
+            }
+            qualityCombo.SelectedIndex = qIdx;
+            qualityCombo.SelectedIndexChanged += (s, e) =>
+            {
+                if (initializing || qualityCombo.SelectedIndex < 0) return;
+                settings.JpegQuality = QualityValues[qualityCombo.SelectedIndex];
+                settings.Save();
+            };
+
+            maxSizeLabel = new Label { AutoSize = true, Margin = new Padding(0, 4, 4, 0) };
+            maxSizeCombo = new ThemedComboBox { Width = 90, Margin = new Padding(0, 1, 0, 0) };
+            maxSizeCombo.SelectedIndexChanged += (s, e) =>
+            {
+                if (initializing || maxSizeCombo.SelectedIndex < 0) return;
+                settings.ResizeMax = ResizeValues[maxSizeCombo.SelectedIndex];
+                settings.Save();
+            };
+
+            toolsFlow.Controls.AddRange(new Control[]
+            {
+                addButton, removeButton, clearButton,
+                formatLabel, formatCombo,
+                qualityLabel, qualityCombo,
+                maxSizeLabel, maxSizeCombo
+            });
+
+            gearBtn = new GearButton { Size = new System.Drawing.Size(28, 28), Anchor = AnchorStyles.None, Margin = new Padding(0, 0, 6, 0) };
+            gearBtn.Click += (s, e) => ShowSettingsMenu();
+
+            barGrid.Controls.Add(toolsFlow, 0, 0);
+            barGrid.Controls.Add(gearBtn, 1, 0);
+            topBar.Controls.Add(barGrid);
+            topBar.Controls.Add(topDivider);
+
+            // --- Main Workspace ---
+            var mainPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12, 12, 12, 8), AllowDrop = true };
+            mainPanel.DragEnter += OnDragEnter;
+            mainPanel.DragDrop += OnDragDrop;
+
+            var rootGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0) };
+            rootGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            rootGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            rootGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 6f));
+            rootGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
+
+            var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+            split.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, PreviewSize + 14f));
+            split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            split.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            var leftCol = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0, 0, 12, 0) };
+            leftCol.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            leftCol.RowStyles.Add(new RowStyle(SizeType.Absolute, PreviewSize + 4f));
+            leftCol.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            previewFrame = new Panel { Width = PreviewSize + 2, Height = PreviewSize + 2, Padding = new Padding(1), Margin = new Padding(0), AllowDrop = true };
             previewFrame.DragEnter += OnDragEnter;
             previewFrame.DragDrop += OnDragDrop;
 
-            previewBox = new PictureBox
-            {
-                Dock = DockStyle.Fill,
-                BorderStyle = BorderStyle.None,
-                SizeMode = PictureBoxSizeMode.CenterImage,
-                BackgroundImageLayout = ImageLayout.Tile,
-                AllowDrop = true
-            };
+            previewBox = new PictureBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, SizeMode = PictureBoxSizeMode.CenterImage, BackgroundImageLayout = ImageLayout.Tile, AllowDrop = true };
             previewBox.DragEnter += OnDragEnter;
             previewBox.DragDrop += OnDragDrop;
             previewFrame.Controls.Add(previewBox);
 
-            var rightCol = new DoubleBufferedTableLayoutPanel
+            previewMetaLabel = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopCenter, AutoEllipsis = true, Padding = new Padding(0, 6, 0, 0), Font = new Font("Segoe UI", 8.25f) };
+            leftCol.Controls.Add(previewFrame, 0, 0);
+            leftCol.Controls.Add(previewMetaLabel, 0, 1);
+
+            queueFrame = new Panel { Dock = DockStyle.Fill, Padding = new Padding(1), Margin = new Padding(0, 0, 0, 6), AllowDrop = true };
+            queueFrame.DragEnter += OnDragEnter;
+            queueFrame.DragDrop += OnDragDrop;
+
+            queueMenu = new ContextMenuStrip();
+            menuOpenLoc = new ToolStripMenuItem();
+            menuOpenLoc.Click += OnQueueOpenLocation;
+            menuRemove = new ToolStripMenuItem();
+            menuRemove.Click += (s, e) => RemoveSelected();
+            queueMenu.Items.AddRange(new ToolStripItem[] { menuOpenLoc, menuRemove });
+
+            queueList = new ListBox
             {
                 Dock = DockStyle.Fill,
-                ColumnCount = 1,
-                RowCount = 3,
-                Margin = new Padding(0)
+                BorderStyle = BorderStyle.None,
+                DrawMode = DrawMode.OwnerDrawFixed,
+                ItemHeight = 23,
+                IntegralHeight = false,
+                AllowDrop = true,
+                ContextMenuStrip = queueMenu
             };
-            rightCol.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            rightCol.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 54f));
-            rightCol.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
-
-            dropPanel = new DoubleBufferedPanel
+            queueList.DragEnter += OnDragEnter;
+            queueList.DragDrop += OnDragDrop;
+            queueList.SelectedIndexChanged += (s, e) => RefreshPreview();
+            queueList.DrawItem += OnQueueDrawItem;
+            queueList.MouseDown += (s, e) =>
             {
-                Dock = DockStyle.Fill,
-                Padding = new Padding(2),
-                Margin = new Padding(0, 0, 0, 8),
-                Cursor = System.Windows.Forms.Cursors.Hand,
-                AllowDrop = true
+                if (e.Button == MouseButtons.Right)
+                {
+                    int idx = queueList.IndexFromPoint(e.Location);
+                    if (idx >= 0) queueList.SelectedIndex = idx;
+                }
             };
-            dropPanel.DragEnter += OnDragEnter;
-            dropPanel.DragDrop += OnDragDrop;
-            dropPanel.Click += OnSelectClick;
-            dropPanel.Paint += OnDropPanelPaint;
 
-            dropLabel = new Label
+            queueEmptyLabel = new Label
             {
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleCenter,
+                Padding = new Padding(14),
                 AllowDrop = true,
-                Padding = new Padding(8)
+                Cursor = System.Windows.Forms.Cursors.Hand
             };
-            dropLabel.DragEnter += OnDragEnter;
-            dropLabel.DragDrop += OnDragDrop;
-            dropLabel.Click += OnSelectClick;
-            dropPanel.Controls.Add(dropLabel);
+            queueEmptyLabel.DragEnter += OnDragEnter;
+            queueEmptyLabel.DragDrop += OnDragDrop;
+            queueEmptyLabel.Click += OnAddClick;
 
-            fileInfoLabel = new Label
-            {
-                Dock = DockStyle.Fill,
-                AutoEllipsis = true,
-                Margin = new Padding(2, 0, 2, 4),
-                TextAlign = ContentAlignment.MiddleLeft
-            };
+            queueFrame.Controls.Add(queueEmptyLabel);
+            queueFrame.Controls.Add(queueList);
 
-            var navRow = new DoubleBufferedTableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 3,
-                RowCount = 1,
-                Margin = new Padding(0)
-            };
-            navRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
-            navRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
-            navRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
-            navRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            split.Controls.Add(leftCol, 0, 0);
+            split.Controls.Add(queueFrame, 1, 0);
 
-            prevButton = new ThemedButton { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 6, 0), Enabled = false };
-            prevButton.Click += (s, e) => ShowIndex(currentIndex - 1);
+            progressBar = new ProgressBar { Dock = DockStyle.Fill, Margin = new Padding(0, 1, 0, 1), Visible = false };
 
-            nextButton = new ThemedButton { Dock = DockStyle.Fill, Margin = new Padding(3, 0, 3, 0), Enabled = false };
-            nextButton.Click += (s, e) => ShowIndex(currentIndex + 1);
-
-            clearButton = new ThemedButton { Dock = DockStyle.Fill, Margin = new Padding(6, 0, 0, 0), Enabled = false };
-            clearButton.Click += (s, e) => ClearQueue();
-
-            navRow.Controls.Add(prevButton, 0, 0);
-            navRow.Controls.Add(nextButton, 1, 0);
-            navRow.Controls.Add(clearButton, 2, 0);
-
-            rightCol.Controls.Add(dropPanel, 0, 0);
-            rightCol.Controls.Add(fileInfoLabel, 0, 1);
-            rightCol.Controls.Add(navRow, 0, 2);
-
-            topRow.Controls.Add(previewFrame, 0, 0);
-            topRow.Controls.Add(rightCol, 1, 0);
-
-            // Row 1: Output format selector on Convert tab
-            var formatRow = new DoubleBufferedTableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 2,
-                RowCount = 1,
-                Margin = new Padding(0, 8, 0, 0)
-            };
-            formatRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118f));
-            formatRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            formatRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-
-            formatLabel = new Label
-            {
-                Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleLeft,
-                Margin = new Padding(2, 0, 6, 0)
-            };
-
-            formatCombo = new ThemedComboBox
-            {
-                Width = 240,
-                Anchor = AnchorStyles.Left,
-                Margin = new Padding(0, 2, 0, 0)
-            };
-            int selectedFmtIdx = 0;
-            for (int i = 0; i < Formats.Length; i++)
-            {
-                formatCombo.Items.Add(Formats[i]);
-                if (string.Equals(Formats[i].Extension, settings.OutputFormat, StringComparison.OrdinalIgnoreCase))
-                    selectedFmtIdx = i;
-            }
-            formatCombo.SelectedIndex = selectedFmtIdx;
-            formatCombo.SelectedIndexChanged += OnFormatChanged;
-
-            formatRow.Controls.Add(formatLabel, 0, 0);
-            formatRow.Controls.Add(formatCombo, 1, 0);
-
-            // Row 2: Action buttons
-            var actionRow = new DoubleBufferedTableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 3,
-                RowCount = 1,
-                Margin = new Padding(0, 8, 0, 6)
-            };
-            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32f));
-            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40f));
-            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28f));
+            var actionRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 4, 0, 0) };
+            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 102f));
+            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 146f));
             actionRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-            selectButton = new ThemedButton { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 6, 0) };
-            selectButton.Click += OnSelectClick;
-
-            convertButton = new ThemedButton { Dock = DockStyle.Fill, Margin = new Padding(3, 0, 3, 0), Enabled = false };
+            statusLabel = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, Margin = new Padding(0, 0, 8, 0) };
+            openFolderButton = new ThemedButton { Dock = DockStyle.Fill, Margin = new Padding(0, 1, 6, 1), Enabled = false };
+            openFolderButton.Click += OnOpenFolderClick;
+            convertButton = new ThemedButton { Dock = DockStyle.Fill, Margin = new Padding(0, 1, 0, 1), IsAccent = true, Font = new Font("Segoe UI", 9f, System.Drawing.FontStyle.Bold), Enabled = false };
             convertButton.Click += OnConvertClick;
 
-            openFolderButton = new ThemedButton { Dock = DockStyle.Fill, Margin = new Padding(6, 0, 0, 0), Enabled = false };
-            openFolderButton.Click += OnOpenFolderClick;
+            actionRow.Controls.Add(statusLabel, 0, 0);
+            actionRow.Controls.Add(openFolderButton, 1, 0);
+            actionRow.Controls.Add(convertButton, 2, 0);
 
-            actionRow.Controls.Add(selectButton, 0, 0);
-            actionRow.Controls.Add(convertButton, 1, 0);
-            actionRow.Controls.Add(openFolderButton, 2, 0);
+            rootGrid.Controls.Add(split, 0, 0);
+            rootGrid.Controls.Add(progressBar, 0, 1);
+            rootGrid.Controls.Add(actionRow, 0, 2);
+            mainPanel.Controls.Add(rootGrid);
 
-            // Row 3: Status box
-            statusFrame = new DoubleBufferedPanel
-            {
-                Dock = DockStyle.Fill,
-                Padding = new Padding(1),
-                Margin = new Padding(0, 6, 0, 0)
-            };
-            statusBox = new TextBox
-            {
-                Dock = DockStyle.Fill,
-                BorderStyle = BorderStyle.None,
-                Multiline = true,
-                ReadOnly = true,
-                ScrollBars = ScrollBars.Vertical
-            };
-            statusFrame.Controls.Add(statusBox);
-
-            convertGrid.Controls.Add(topRow, 0, 0);
-            convertGrid.Controls.Add(formatRow, 0, 1);
-            convertGrid.Controls.Add(actionRow, 0, 2);
-            convertGrid.Controls.Add(statusFrame, 0, 3);
-            convertPanel.Controls.Add(convertGrid);
-
-            // --- Settings Panel ---
-            settingsPanel = new DoubleBufferedPanel
-            {
-                Dock = DockStyle.Fill,
-                AutoScroll = true,
-                Padding = new Padding(22, 16, 22, 16),
-                Visible = false
-            };
-
-            var settingsGrid = new DoubleBufferedTableLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ColumnCount = 2,
-                RowCount = 11,
-                Margin = new Padding(0)
-            };
-            settingsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145f));
-            settingsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-
-            themeLabel = MakeSettingLabel();
-            themeCombo = new ThemedComboBox { Width = 240, Margin = new Padding(0, 5, 0, 5) };
-            themeCombo.SelectedIndexChanged += OnThemeComboChanged;
-
-            languageLabel = MakeSettingLabel();
-            languageCombo = new ThemedComboBox { Width = 240, Margin = new Padding(0, 5, 0, 5) };
-            Strings[] allLangs = Localization.GetAll();
-            int selectedLangIdx = 0;
-            for (int i = 0; i < allLangs.Length; i++)
-            {
-                languageCombo.Items.Add(allLangs[i].DisplayName);
-                if (string.Equals(allLangs[i].Code, lang.Code, StringComparison.OrdinalIgnoreCase))
-                    selectedLangIdx = i;
-            }
-            languageCombo.SelectedIndex = selectedLangIdx;
-            languageCombo.SelectedIndexChanged += OnLanguageComboChanged;
-
-            imageFitLabel = MakeSettingLabel();
-            imageFitCombo = new ThemedComboBox { Width = 240, Margin = new Padding(0, 5, 0, 5) };
-            imageFitCombo.SelectedIndexChanged += OnImageFitChanged;
-
-            saveLocationLabel = MakeSettingLabel();
-            saveLocationCombo = new ThemedComboBox { Width = 240, Margin = new Padding(0, 5, 0, 5) };
-            saveLocationCombo.SelectedIndexChanged += OnSaveLocationChanged;
-
-            var customPathRow = new DoubleBufferedTableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 2,
-                RowCount = 1,
-                Height = 32,
-                Margin = new Padding(0, 0, 0, 8)
-            };
-            customPathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            customPathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104f));
-            customPathRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-
-            customPathFrame = new DoubleBufferedPanel
-            {
-                Dock = DockStyle.Fill,
-                Padding = new Padding(4, 5, 4, 4),
-                Margin = new Padding(0, 1, 8, 1)
-            };
-            customPathBox = new TextBox
-            {
-                Dock = DockStyle.Fill,
-                BorderStyle = BorderStyle.None,
-                ReadOnly = true
-            };
-            customPathFrame.Controls.Add(customPathBox);
-
-            browseFolderBtn = new ThemedButton { Dock = DockStyle.Fill, Margin = new Padding(0) };
-            browseFolderBtn.Click += OnBrowseFolderClick;
-
-            customPathRow.Controls.Add(customPathFrame, 0, 0);
-            customPathRow.Controls.Add(browseFolderBtn, 1, 0);
-
-            originalFileLabel = MakeSettingLabel();
-            deleteOriginalCheck = new CheckBox
-            {
-                AutoSize = true,
-                Checked = settings.DeleteOriginal,
-                Margin = new Padding(0, 6, 0, 6)
-            };
-            deleteOriginalCheck.CheckedChanged += OnDeleteOriginalChanged;
-
-            savedNoteLabel = new Label { AutoSize = true, Margin = new Padding(0, 4, 0, 10) };
-            settingsDivider = new Panel { Dock = DockStyle.Fill, Height = 1, Margin = new Padding(0, 6, 0, 14) };
-
-            uninstallHeadingLabel = new Label
-            {
-                AutoSize = true,
-                Font = new Font("Segoe UI", 9.5f, System.Drawing.FontStyle.Bold),
-                Margin = new Padding(0, 0, 0, 4)
-            };
-            uninstallDescLabel = new Label
-            {
-                AutoSize = true,
-                MaximumSize = new System.Drawing.Size(540, 0),
-                Margin = new Padding(0, 0, 0, 10)
-            };
-            uninstallButton = new Button
-            {
-                Width = 220,
-                Height = 34,
-                Margin = new Padding(0, 0, 0, 8)
-            };
-            uninstallButton.Click += OnUninstallClick;
-
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 38f));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 38f));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 38f));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 38f));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 38f));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34f));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 21f));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            settingsGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
-            settingsGrid.Controls.Add(themeLabel, 0, 0);
-            settingsGrid.Controls.Add(themeCombo, 1, 0);
-            settingsGrid.Controls.Add(languageLabel, 0, 1);
-            settingsGrid.Controls.Add(languageCombo, 1, 1);
-            settingsGrid.Controls.Add(imageFitLabel, 0, 2);
-            settingsGrid.Controls.Add(imageFitCombo, 1, 2);
-            settingsGrid.Controls.Add(saveLocationLabel, 0, 3);
-            settingsGrid.Controls.Add(saveLocationCombo, 1, 3);
-            settingsGrid.Controls.Add(customPathRow, 1, 4);
-            settingsGrid.Controls.Add(originalFileLabel, 0, 5);
-            settingsGrid.Controls.Add(deleteOriginalCheck, 1, 5);
-            settingsGrid.Controls.Add(savedNoteLabel, 1, 6);
-            settingsGrid.Controls.Add(settingsDivider, 0, 7);
-            settingsGrid.SetColumnSpan(settingsDivider, 2);
-            settingsGrid.Controls.Add(uninstallHeadingLabel, 0, 8);
-            settingsGrid.SetColumnSpan(uninstallHeadingLabel, 2);
-            settingsGrid.Controls.Add(uninstallDescLabel, 0, 9);
-            settingsGrid.SetColumnSpan(uninstallDescLabel, 2);
-            settingsGrid.Controls.Add(uninstallButton, 0, 10);
-            settingsGrid.SetColumnSpan(uninstallButton, 2);
-
-            settingsPanel.Controls.Add(settingsGrid);
-
-            // --- Footer Bar ---
-            linkToolTip = new ToolTip();
-
-            footerBar = new DoubleBufferedPanel { Dock = DockStyle.Bottom, Height = 28 };
+            // --- Footer ---
+            footerBar = new Panel { Dock = DockStyle.Bottom, Height = 26 };
             footerDivider = new Panel { Dock = DockStyle.Top, Height = 1 };
 
-            footerBrandLabel = new Label
+            var leftFooter = new FlowLayoutPanel
             {
-                Text = AppName,
                 Dock = DockStyle.Left,
-                AutoSize = false,
-                Width = 120,
-                Padding = new Padding(14, 0, 0, 0),
-                TextAlign = ContentAlignment.MiddleLeft,
-                Font = new Font("Segoe UI", 8.25f)
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = false,
+                Padding = new Padding(12, 4, 0, 0)
             };
+            footerLogo = new PictureBox { Size = new System.Drawing.Size(18, 18), SizeMode = PictureBoxSizeMode.Zoom, Image = smallLogoBmp, Margin = new Padding(0, 0, 6, 0) };
+            footerVerLabel = new Label { Text = AppVersion, AutoSize = true, Font = new Font("Segoe UI", 8f), Margin = new Padding(0, 2, 0, 0) };
+            leftFooter.Controls.AddRange(new Control[] { footerLogo, footerVerLabel });
 
-            var linksFlow = new FlowLayoutPanel
+            var rightFooter = new FlowLayoutPanel
             {
                 Dock = DockStyle.Right,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                FlowDirection = System.Windows.Forms.FlowDirection.LeftToRight,
                 WrapContents = false,
                 Padding = new Padding(0, 6, 12, 0)
             };
-
-            githubLink = new LinkLabel
-            {
-                Text = "GitHub",
-                AutoSize = true,
-                Font = new Font("Segoe UI", 8.25f),
-                LinkBehavior = LinkBehavior.HoverUnderline,
-                Margin = new Padding(0, 0, 4, 0)
-            };
+            githubLink = new LinkLabel { Text = "GitHub", AutoSize = true, Font = new Font("Segoe UI", 8f), LinkBehavior = LinkBehavior.HoverUnderline, Margin = new Padding(0, 0, 4, 0) };
             githubLink.LinkClicked += (s, e) => OpenExternalUrl(GitHubUrl);
-            linkToolTip.SetToolTip(githubLink, GitHubUrl);
-
-            footerDotLabel = new Label
-            {
-                Text = "\u00B7",
-                AutoSize = true,
-                Font = new Font("Segoe UI", 8.25f),
-                Margin = new Padding(0, 0, 4, 0)
-            };
-
-            websiteLink = new LinkLabel
-            {
-                Text = "toofryd.com",
-                AutoSize = true,
-                Font = new Font("Segoe UI", 8.25f),
-                LinkBehavior = LinkBehavior.HoverUnderline,
-                Margin = new Padding(0)
-            };
+            tip.SetToolTip(githubLink, GitHubUrl);
+            footerDot = new Label { Text = "\u00B7", AutoSize = true, Font = new Font("Segoe UI", 8f), Margin = new Padding(0, 0, 4, 0) };
+            websiteLink = new LinkLabel { Text = "toofryd.com", AutoSize = true, Font = new Font("Segoe UI", 8f), LinkBehavior = LinkBehavior.HoverUnderline, Margin = new Padding(0) };
             websiteLink.LinkClicked += (s, e) => OpenExternalUrl(WebsiteUrl);
-            linkToolTip.SetToolTip(websiteLink, WebsiteUrl);
+            tip.SetToolTip(websiteLink, WebsiteUrl);
+            rightFooter.Controls.AddRange(new Control[] { githubLink, footerDot, websiteLink });
 
-            linksFlow.Controls.Add(githubLink);
-            linksFlow.Controls.Add(footerDotLabel);
-            linksFlow.Controls.Add(websiteLink);
-
-            footerBar.Controls.Add(linksFlow);
-            footerBar.Controls.Add(footerBrandLabel);
+            footerBar.Controls.Add(rightFooter);
+            footerBar.Controls.Add(leftFooter);
             footerBar.Controls.Add(footerDivider);
 
-            Controls.Add(convertPanel);
-            Controls.Add(settingsPanel);
+            Controls.Add(mainPanel);
             Controls.Add(footerBar);
-            Controls.Add(tabBar);
+            Controls.Add(topBar);
 
             ApplyLanguage();
             ApplyTheme();
-            UpdateOutputPathControls();
-            SwitchTab(false);
+            UpdateFormatOptionStates();
+            UpdateSettingsMenuChecks();
             initializing = false;
 
             HandleCreated += (s, e) =>
             {
-                ApplyTitleBarTheme(settings.DarkMode);
-                ApplyScrollbarTheme(settings.DarkMode);
+                Program.ApplyTitleBar(Handle, settings.DarkMode);
+                Program.ApplyScrollbar(queueList.Handle, settings.DarkMode);
             };
-            statusBox.HandleCreated += (s, e) => ApplyScrollbarTheme(settings.DarkMode);
-            settingsPanel.HandleCreated += (s, e) => ApplyScrollbarTheme(settings.DarkMode);
+            queueList.HandleCreated += (s, e) => Program.ApplyScrollbar(queueList.Handle, settings.DarkMode);
 
             if (initialFiles != null && initialFiles.Length > 0)
+                Shown += (s, e) => AddFiles(initialFiles);
+        }
+
+        private void ShowSettingsMenu()
+        {
+            UpdateSettingsMenuChecks();
+            var prefSize = settingsMenu.PreferredSize;
+            // Anchored directly beneath the right edge of gearBtn (cannot be dragged/moved)
+            settingsMenu.Show(gearBtn, new System.Drawing.Point(gearBtn.Width - prefSize.Width, gearBtn.Height + 1));
+        }
+
+        private void UpdateSettingsMenuChecks()
+        {
+            menuThemeLight.Checked = !settings.DarkMode;
+            menuThemeDark.Checked = settings.DarkMode;
+
+            for (int i = 0; i < menuLang.DropDownItems.Count; i++)
             {
-                Shown += (s, e) => QueueFiles(initialFiles);
+                var mi = menuLang.DropDownItems[i] as ToolStripMenuItem;
+                if (mi != null)
+                    mi.Checked = string.Equals((string)mi.Tag, settings.Language, StringComparison.OrdinalIgnoreCase);
             }
+
+            menuIcoFit.Checked = (settings.IcoMode == 0);
+            menuIcoCrop.Checked = (settings.IcoMode == 1);
+            menuIcoFav.Checked = (settings.IcoMode == 2);
+
+            menuSaveSame.Checked = !settings.UseCustomOutputDir;
+            menuSaveCustom.Checked = settings.UseCustomOutputDir;
+            menuSaveCustom.Text = (settings.UseCustomOutputDir && !string.IsNullOrEmpty(settings.CustomOutputDir))
+                ? lang.CustomFolder + " (" + Path.GetFileName(settings.CustomOutputDir.TrimEnd(Path.DirectorySeparatorChar)) + ")"
+                : lang.CustomFolder;
+
+            menuDeleteOrig.Checked = settings.DeleteOriginal;
+            if (settings.UseCustomOutputDir && Directory.Exists(settings.CustomOutputDir))
+                openFolderButton.Enabled = true;
         }
 
-        private static Label MakeSettingLabel()
+        private void PickOutputFolder()
         {
-            return new Label
+            using (var fbd = new FolderBrowserDialog { Description = lang.FolderPickerDesc })
             {
-                Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleLeft,
-                Margin = new Padding(0, 0, 8, 2)
-            };
-        }
-
-        private static void OpenExternalUrl(string url)
-        {
-            try
-            {
-                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-            }
-            catch (Exception ex)
-            {
-                System.Windows.Forms.MessageBox.Show(
-                    "Could not open link:\r\n" + url + "\r\n\r\n" + ex.Message,
-                    AppName,
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error
-                );
-            }
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                DisposePreviewImage();
-                if (previewBox != null && previewBox.BackgroundImage != null)
-                {
-                    previewBox.BackgroundImage.Dispose();
-                    previewBox.BackgroundImage = null;
-                }
-            }
-            base.Dispose(disposing);
-        }
-
-        private void OnDropPanelPaint(object sender, PaintEventArgs e)
-        {
-            using (var pen = new System.Drawing.Pen(dropBorderColor, 1f))
-            {
-                pen.DashStyle = System.Drawing.Drawing2D.DashStyle.Dash;
-                e.Graphics.DrawRectangle(pen, 0, 0, dropPanel.Width - 1, dropPanel.Height - 1);
-            }
-        }
-
-        private void SwitchTab(bool showSettings)
-        {
-            SuspendLayout();
-            isSettingsTab = showSettings;
-            convertPanel.Visible = !showSettings;
-            settingsPanel.Visible = showSettings;
-            tabUnderline.Left = showSettings ? tabSettingsBtn.Left : tabConvertBtn.Left;
-            tabUnderline.Width = showSettings ? tabSettingsBtn.Width : tabConvertBtn.Width;
-            UpdateTabHeaderColors();
-            ResumeLayout(true);
-        }
-
-        private void OnFormatChanged(object sender, EventArgs e)
-        {
-            if (initializing || formatCombo.SelectedIndex < 0)
-                return;
-            settings.OutputFormat = Formats[formatCombo.SelectedIndex].Extension;
-            settings.Save();
-            RefreshPreview();
-        }
-
-        private void OnThemeComboChanged(object sender, EventArgs e)
-        {
-            if (initializing || themeCombo.SelectedIndex < 0)
-                return;
-            settings.DarkMode = (themeCombo.SelectedIndex == 1);
-            settings.Save();
-            ApplyTheme();
-        }
-
-        private void OnLanguageComboChanged(object sender, EventArgs e)
-        {
-            if (initializing || languageCombo.SelectedIndex < 0)
-                return;
-            Strings[] all = Localization.GetAll();
-            if (languageCombo.SelectedIndex >= all.Length)
-                return;
-            lang = all[languageCombo.SelectedIndex];
-            settings.Language = lang.Code;
-            settings.Save();
-            ApplyLanguage();
-        }
-
-        private void OnImageFitChanged(object sender, EventArgs e)
-        {
-            if (initializing || imageFitCombo.SelectedIndex < 0)
-                return;
-            settings.CropToSquare = (imageFitCombo.SelectedIndex == 1);
-            settings.Save();
-            RefreshPreview();
-        }
-
-        private void OnSaveLocationChanged(object sender, EventArgs e)
-        {
-            if (initializing || saveLocationCombo.SelectedIndex < 0)
-                return;
-            settings.UseCustomOutputDir = (saveLocationCombo.SelectedIndex == 1);
-            settings.Save();
-            UpdateOutputPathControls();
-            RefreshPreview();
-        }
-
-        private void OnBrowseFolderClick(object sender, EventArgs e)
-        {
-            using (var fbd = new FolderBrowserDialog())
-            {
-                fbd.Description = lang.FolderPickerDesc;
                 if (!string.IsNullOrEmpty(settings.CustomOutputDir) && Directory.Exists(settings.CustomOutputDir))
                     fbd.SelectedPath = settings.CustomOutputDir;
                 if (fbd.ShowDialog(this) == DialogResult.OK)
@@ -1734,962 +1187,744 @@ namespace ImgCon
                     settings.CustomOutputDir = fbd.SelectedPath;
                     settings.UseCustomOutputDir = true;
                     settings.Save();
-
-                    bool prev = initializing;
-                    initializing = true;
-                    saveLocationCombo.SelectedIndex = 1;
-                    initializing = prev;
-
-                    UpdateOutputPathControls();
-                    RefreshPreview();
+                    UpdateSettingsMenuChecks();
                 }
             }
         }
 
-        private void OnDeleteOriginalChanged(object sender, EventArgs e)
+        private static Bitmap RenderLogo(Icon ico, int size)
         {
-            if (initializing)
-                return;
-            settings.DeleteOriginal = deleteOriginalCheck.Checked;
-            settings.Save();
-            if (!statusHasCustomLog)
-                statusBox.Text = settings.DeleteOriginal ? lang.ReadyHintDelete : lang.ReadyHintKeep;
-            UpdateControls();
+            if (ico == null) return null;
+            try
+            {
+                var bmp = new Bitmap(size, size);
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    using (var full = ico.ToBitmap())
+                        g.DrawImage(full, new Rectangle(0, 0, size, size));
+                }
+                return bmp;
+            }
+            catch { return null; }
         }
 
-        private void UpdateOutputPathControls()
+        private static void OpenExternalUrl(string url)
         {
-            bool custom = settings.UseCustomOutputDir;
-            customPathBox.Text = string.IsNullOrEmpty(settings.CustomOutputDir)
-                ? lang.NoFolderChosen
-                : settings.CustomOutputDir;
-            browseFolderBtn.Enabled = custom;
-            customPathBox.Enabled = custom;
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch (Exception ex) { System.Windows.Forms.MessageBox.Show(ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                DisposePreviewImage();
+                if (previewBox != null && previewBox.BackgroundImage != null) previewBox.BackgroundImage.Dispose();
+                if (smallLogoBmp != null) smallLogoBmp.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        private void DoUninstall()
+        {
+            string exePath = System.Windows.Forms.Application.ExecutablePath;
+            string appDir = Path.GetDirectoryName(exePath);
+            var files = new List<string> { exePath };
+            string[] extras = { "Program.cs", "build.ps1", "app.ico" };
+            for (int i = 0; i < extras.Length; i++)
+            {
+                string p = Path.Combine(appDir, extras[i]);
+                if (File.Exists(p)) files.Add(p);
+            }
+
+            string target = files.Count > 1 ? appDir : exePath;
+            if (System.Windows.Forms.MessageBox.Show(this, string.Format(lang.UninstallBody, target), AppName,
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+
+            try
+            {
+                AppSettings.DeleteRegistryKeys();
+                var cmd = new StringBuilder("/c ping -n 2 127.0.0.1 >nul");
+                for (int i = 0; i < files.Count; i++)
+                    cmd.Append(" & del /f /q \"").Append(files[i]).Append("\"");
+                cmd.Append(" & rmdir \"").Append(appDir).Append("\" 2>nul");
+
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "cmd.exe", Arguments = cmd.ToString(),
+                    CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden
+                });
+                System.Windows.Forms.Application.Exit();
+            }
+            catch (Exception ex)
+            {
+                System.Windows.Forms.MessageBox.Show(this, ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void OnFormKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Control && e.KeyCode == Keys.V) { PasteFromClipboard(); e.Handled = true; }
+            else if (e.Control && e.KeyCode == Keys.O) { OnAddClick(sender, EventArgs.Empty); e.Handled = true; }
+            else if (e.Control && e.KeyCode == Keys.Enter && queue.Count > 0) { OnConvertClick(sender, EventArgs.Empty); e.Handled = true; }
+            else if (e.KeyCode == Keys.Delete && queueList.SelectedIndex >= 0) { RemoveSelected(); e.Handled = true; }
+        }
+
+        private void PasteFromClipboard()
+        {
+            try
+            {
+                if (System.Windows.Forms.Clipboard.ContainsFileDropList())
+                {
+                    var list = System.Windows.Forms.Clipboard.GetFileDropList();
+                    var paths = new string[list.Count];
+                    list.CopyTo(paths, 0);
+                    AddFiles(paths);
+                    return;
+                }
+                if (System.Windows.Forms.Clipboard.ContainsImage())
+                {
+                    using (var img = System.Windows.Forms.Clipboard.GetImage())
+                    {
+                        if (img == null) return;
+                        byte[] bytes;
+                        using (var ms = new MemoryStream()) { img.Save(ms, System.Drawing.Imaging.ImageFormat.Png); bytes = ms.ToArray(); }
+                        var src = ImageConverterCore.LoadBitmapFromBytes(bytes);
+                        var item = new QueueItem
+                        {
+                            Key = "clip:" + Guid.NewGuid().ToString("N"),
+                            FilePath = null,
+                            DisplayName = "clipboard_" + DateTime.Now.ToString("HHmmss") + ".png",
+                            SourceBytes = bytes.Length,
+                            PixelWidth = src.PixelWidth,
+                            PixelHeight = src.PixelHeight,
+                            Bitmap = src
+                        };
+                        queue.Add(item);
+                        queueList.Items.Add(item);
+                        queueList.SelectedIndex = queue.Count - 1;
+                        SetStatus(string.Format(lang.QueueCount, queue.Count));
+                        UpdateControls();
+                    }
+                }
+            }
+            catch (Exception ex) { SetStatus("Paste error: " + ex.Message); }
+        }
+
+        private void OnQueueOpenLocation(object sender, EventArgs e)
+        {
+            int idx = queueList.SelectedIndex;
+            if (idx < 0 || idx >= queue.Count) return;
+            string fp = queue[idx].FilePath;
+            if (!string.IsNullOrEmpty(fp) && File.Exists(fp))
+                Process.Start("explorer.exe", "/select,\"" + fp + "\"");
+        }
+
+        private void OnQueueDrawItem(object sender, DrawItemEventArgs e)
+        {
+            if (e.Index < 0 || e.Index >= queue.Count) return;
+            bool dark = settings.DarkMode;
+            bool selected = (e.State & DrawItemState.Selected) != 0;
+
+            var bg = selected
+                ? (dark ? System.Drawing.Color.FromArgb(46, 76, 114) : System.Drawing.Color.FromArgb(218, 234, 252))
+                : (dark ? System.Drawing.Color.FromArgb(34, 34, 38) : System.Drawing.Color.White);
+            var nameFg = selected
+                ? (dark ? System.Drawing.Color.White : System.Drawing.Color.FromArgb(14, 36, 64))
+                : (dark ? System.Drawing.Color.FromArgb(230, 230, 235) : System.Drawing.Color.FromArgb(32, 32, 36));
+            var metaFg = selected
+                ? (dark ? System.Drawing.Color.FromArgb(200, 218, 240) : System.Drawing.Color.FromArgb(52, 82, 118))
+                : (dark ? System.Drawing.Color.FromArgb(142, 142, 154) : System.Drawing.Color.FromArgb(115, 118, 126));
+
+            using (var brush = new SolidBrush(bg)) e.Graphics.FillRectangle(brush, e.Bounds);
+
+            var item = queue[e.Index];
+            string meta = string.Format("{0}x{1}  {2}", item.PixelWidth, item.PixelHeight, FormatBytes(item.SourceBytes));
+            int metaW = 108;
+            TextRenderer.DrawText(e.Graphics, item.DisplayName, Font,
+                new Rectangle(e.Bounds.X + 8, e.Bounds.Y, Math.Max(10, e.Bounds.Width - metaW - 14), e.Bounds.Height),
+                nameFg, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(e.Graphics, meta, Font,
+                new Rectangle(e.Bounds.Right - metaW - 8, e.Bounds.Y, metaW, e.Bounds.Height),
+                metaFg, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
         }
 
         private void ApplyLanguage()
         {
-            SuspendLayout();
-            bool prevInit = initializing;
+            bool prev = initializing;
             initializing = true;
-
             Text = AppName;
-            tabConvertBtn.Text = lang.TabConvert;
-            tabSettingsBtn.Text = lang.TabSettings;
-            dropLabel.Text = lang.DropHint;
-            prevButton.Text = lang.Prev;
-            nextButton.Text = lang.Next;
+            queueEmptyLabel.Text = lang.EmptyHint;
+            addButton.Text = lang.Add;
+            removeButton.Text = lang.Remove;
             clearButton.Text = lang.Clear;
             formatLabel.Text = lang.FormatLabel;
-            selectButton.Text = lang.SelectImages;
+            qualityLabel.Text = lang.QualityLabel;
+            maxSizeLabel.Text = lang.MaxSizeLabel;
             openFolderButton.Text = lang.OpenFolder;
+            menuOpenLoc.Text = lang.OpenLocationMenu;
+            menuRemove.Text = lang.RemoveMenu;
+            tip.SetToolTip(gearBtn, lang.SettingsTip);
 
-            themeLabel.Text = lang.ThemeLabel;
-            themeCombo.Items.Clear();
-            themeCombo.Items.Add(lang.ThemeLight);
-            themeCombo.Items.Add(lang.ThemeDark);
-            themeCombo.SelectedIndex = settings.DarkMode ? 1 : 0;
+            menuTheme.Text = lang.ThemeLabel;
+            menuThemeLight.Text = lang.Light;
+            menuThemeDark.Text = lang.Dark;
+            menuLang.Text = lang.LanguageLabel;
+            menuIco.Text = lang.IcoModeLabel;
+            menuIcoFit.Text = lang.IcoFit;
+            menuIcoCrop.Text = lang.IcoCrop;
+            menuIcoFav.Text = lang.IcoFavicon;
+            menuSave.Text = lang.SaveToLabel;
+            menuSaveSame.Text = lang.SameFolder;
+            menuSaveCustom.Text = lang.CustomFolder;
+            menuDeleteOrig.Text = lang.DeleteCheck;
+            menuUninstall.Text = lang.Uninstall;
 
-            languageLabel.Text = lang.LanguageLabel;
+            maxSizeCombo.Items.Clear();
+            int rIdx = 0;
+            for (int i = 0; i < ResizeValues.Length; i++)
+            {
+                maxSizeCombo.Items.Add(ResizeValues[i] == 0 ? lang.Original : (ResizeValues[i] + " px"));
+                if (ResizeValues[i] == settings.ResizeMax) rIdx = i;
+            }
+            maxSizeCombo.SelectedIndex = rIdx;
 
-            imageFitLabel.Text = lang.ImageFitLabel;
-            imageFitCombo.Items.Clear();
-            imageFitCombo.Items.Add(lang.FitOption);
-            imageFitCombo.Items.Add(lang.CropOption);
-            imageFitCombo.SelectedIndex = settings.CropToSquare ? 1 : 0;
-
-            saveLocationLabel.Text = lang.SaveLocationLabel;
-            saveLocationCombo.Items.Clear();
-            saveLocationCombo.Items.Add(lang.SaveSameFolder);
-            saveLocationCombo.Items.Add(lang.SaveCustomFolder);
-            saveLocationCombo.SelectedIndex = settings.UseCustomOutputDir ? 1 : 0;
-            browseFolderBtn.Text = lang.Browse;
-
-            originalFileLabel.Text = lang.OriginalFileLabel;
-            deleteOriginalCheck.Text = lang.DeleteOriginalCheck;
-            deleteOriginalCheck.Checked = settings.DeleteOriginal;
-
-            savedNoteLabel.Text = lang.SavedNote;
-            uninstallHeadingLabel.Text = lang.UninstallHeading;
-            uninstallDescLabel.Text = lang.UninstallDesc;
-            uninstallButton.Text = lang.UninstallButton;
-
-            if (!statusHasCustomLog)
-                statusBox.Text = settings.DeleteOriginal ? lang.ReadyHintDelete : lang.ReadyHintKeep;
-
-            UpdateOutputPathControls();
+            if (!hasCustomStatus) statusLabel.Text = lang.Ready;
             UpdateControls();
             RefreshPreview();
-
-            initializing = prevInit;
-            ResumeLayout(true);
-        }
-
-        private void UpdateTabHeaderColors()
-        {
-            bool dark = settings.DarkMode;
-            System.Drawing.Color tabBarBg = dark ? System.Drawing.Color.FromArgb(24, 24, 26) : System.Drawing.Color.FromArgb(236, 238, 242);
-            System.Drawing.Color activeBg = dark ? System.Drawing.Color.FromArgb(30, 30, 32) : System.Drawing.SystemColors.Control;
-            System.Drawing.Color activeFg = dark ? System.Drawing.Color.FromArgb(242, 242, 246) : System.Drawing.Color.FromArgb(20, 20, 20);
-            System.Drawing.Color inactiveFg = dark ? System.Drawing.Color.FromArgb(165, 165, 175) : System.Drawing.Color.FromArgb(90, 94, 100);
-            System.Drawing.Color accent = dark ? System.Drawing.Color.FromArgb(96, 165, 250) : System.Drawing.Color.FromArgb(37, 99, 235);
-            System.Drawing.Color divider = dark ? System.Drawing.Color.FromArgb(55, 55, 60) : System.Drawing.Color.FromArgb(210, 214, 220);
-
-            tabBar.BackColor = tabBarBg;
-            tabUnderline.BackColor = accent;
-            tabDivider.BackColor = divider;
-
-            tabConvertBtn.BackColor = !isSettingsTab ? activeBg : tabBarBg;
-            tabConvertBtn.ForeColor = !isSettingsTab ? activeFg : inactiveFg;
-            tabConvertBtn.Font = new Font("Segoe UI", 9.5f, !isSettingsTab ? System.Drawing.FontStyle.Bold : System.Drawing.FontStyle.Regular);
-            tabConvertBtn.FlatAppearance.MouseOverBackColor = activeBg;
-
-            tabSettingsBtn.BackColor = isSettingsTab ? activeBg : tabBarBg;
-            tabSettingsBtn.ForeColor = isSettingsTab ? activeFg : inactiveFg;
-            tabSettingsBtn.Font = new Font("Segoe UI", 9.5f, isSettingsTab ? System.Drawing.FontStyle.Bold : System.Drawing.FontStyle.Regular);
-            tabSettingsBtn.FlatAppearance.MouseOverBackColor = activeBg;
-            tabBar.Invalidate();
+            UpdateSettingsMenuChecks();
+            initializing = prev;
         }
 
         private void ApplyTheme()
         {
             SuspendLayout();
             bool dark = settings.DarkMode;
+            var bg = dark ? System.Drawing.Color.FromArgb(28, 28, 31) : System.Drawing.SystemColors.Control;
+            var bar = dark ? System.Drawing.Color.FromArgb(22, 22, 25) : System.Drawing.Color.FromArgb(242, 244, 247);
+            var input = dark ? System.Drawing.Color.FromArgb(34, 34, 38) : System.Drawing.Color.White;
+            var border = dark ? System.Drawing.Color.FromArgb(62, 62, 70) : System.Drawing.Color.FromArgb(196, 200, 208);
+            var btnBg = dark ? System.Drawing.Color.FromArgb(48, 48, 54) : System.Drawing.Color.FromArgb(225, 225, 225);
+            var btnBorder = dark ? System.Drawing.Color.FromArgb(78, 78, 88) : System.Drawing.Color.FromArgb(173, 173, 173);
+            var btnHover = dark ? System.Drawing.Color.FromArgb(64, 64, 72) : System.Drawing.Color.FromArgb(229, 241, 251);
+            var btnDown = dark ? System.Drawing.Color.FromArgb(76, 76, 86) : System.Drawing.Color.FromArgb(204, 228, 247);
+            var fg = dark ? System.Drawing.Color.FromArgb(232, 232, 236) : System.Drawing.Color.FromArgb(28, 28, 32);
+            var muted = dark ? System.Drawing.Color.FromArgb(156, 156, 168) : System.Drawing.Color.FromArgb(96, 100, 108);
+            var div = dark ? System.Drawing.Color.FromArgb(52, 52, 58) : System.Drawing.Color.FromArgb(212, 216, 222);
+            var checkLight = dark ? System.Drawing.Color.FromArgb(50, 50, 54) : System.Drawing.Color.FromArgb(244, 244, 244);
+            var checkDark = dark ? System.Drawing.Color.FromArgb(36, 36, 40) : System.Drawing.Color.FromArgb(214, 214, 214);
+            var link = dark ? System.Drawing.Color.FromArgb(118, 178, 255) : System.Drawing.Color.FromArgb(0, 102, 204);
+            var linkAct = dark ? System.Drawing.Color.FromArgb(164, 204, 255) : System.Drawing.Color.FromArgb(0, 132, 255);
 
-            System.Drawing.Color formBg = dark ? System.Drawing.Color.FromArgb(30, 30, 32) : System.Drawing.SystemColors.Control;
-            System.Drawing.Color panelBg = dark ? System.Drawing.Color.FromArgb(40, 40, 45) : System.Drawing.Color.FromArgb(245, 246, 248);
-            System.Drawing.Color inputBg = dark ? System.Drawing.Color.FromArgb(37, 37, 40) : System.Drawing.Color.White;
-            System.Drawing.Color borderCol = dark ? System.Drawing.Color.FromArgb(68, 68, 76) : System.Drawing.Color.FromArgb(196, 200, 208);
-            System.Drawing.Color btnBg = dark ? System.Drawing.Color.FromArgb(52, 52, 58) : System.Drawing.SystemColors.Control;
-            System.Drawing.Color btnBorder = dark ? System.Drawing.Color.FromArgb(85, 85, 92) : System.Drawing.SystemColors.ActiveBorder;
-            System.Drawing.Color textFg = dark ? System.Drawing.Color.FromArgb(232, 232, 236) : System.Drawing.Color.FromArgb(36, 36, 38);
-            System.Drawing.Color mutedFg = dark ? System.Drawing.Color.FromArgb(178, 178, 190) : System.Drawing.Color.FromArgb(84, 88, 96);
-            System.Drawing.Color divider = dark ? System.Drawing.Color.FromArgb(62, 62, 68) : System.Drawing.Color.FromArgb(210, 214, 220);
-            System.Drawing.Color checkLight = dark ? System.Drawing.Color.FromArgb(54, 54, 58) : System.Drawing.Color.FromArgb(245, 245, 245);
-            System.Drawing.Color checkDark = dark ? System.Drawing.Color.FromArgb(38, 38, 42) : System.Drawing.Color.FromArgb(215, 215, 215);
-            System.Drawing.Color dangerBg = dark ? System.Drawing.Color.FromArgb(120, 40, 40) : System.Drawing.Color.FromArgb(238, 215, 215);
-            System.Drawing.Color dangerBorder = dark ? System.Drawing.Color.FromArgb(175, 70, 70) : System.Drawing.Color.FromArgb(190, 100, 100);
-            System.Drawing.Color dangerFg = dark ? System.Drawing.Color.FromArgb(255, 230, 230) : System.Drawing.Color.FromArgb(120, 20, 20);
-            System.Drawing.Color linkCol = dark ? System.Drawing.Color.FromArgb(122, 180, 255) : System.Drawing.Color.FromArgb(0, 102, 204);
-            System.Drawing.Color linkActiveCol = dark ? System.Drawing.Color.FromArgb(165, 206, 255) : System.Drawing.Color.FromArgb(0, 132, 255);
-            System.Drawing.Color footerBg = dark ? System.Drawing.Color.FromArgb(24, 24, 26) : System.Drawing.Color.FromArgb(236, 238, 242);
-            System.Drawing.Color footerDivCol = dark ? System.Drawing.Color.FromArgb(55, 55, 60) : System.Drawing.Color.FromArgb(210, 214, 220);
+            var nextChecker = CreateCheckerboard(PreviewSize, PreviewSize, 10, checkLight, checkDark);
+            var renderer = new ThemedMenuRenderer(dark);
 
-            dropBorderColor = dark ? System.Drawing.Color.FromArgb(95, 95, 108) : System.Drawing.Color.FromArgb(170, 176, 186);
+            BackColor = bg;
+            ForeColor = fg;
+            topBar.BackColor = bar;
+            topDivider.BackColor = div;
+            gearBtn.DarkModeEnabled = dark;
 
-            BackColor = formBg;
-            ForeColor = textFg;
-            convertPanel.BackColor = formBg;
-            settingsPanel.BackColor = formBg;
+            previewFrame.BackColor = border;
+            previewMetaLabel.ForeColor = muted;
+            queueFrame.BackColor = border;
+            queueList.BackColor = input;
+            queueList.ForeColor = fg;
+            queueEmptyLabel.BackColor = input;
+            queueEmptyLabel.ForeColor = muted;
 
-            previewFrame.BackColor = borderCol;
-            dropPanel.BackColor = panelBg;
-            dropPanel.Invalidate();
-            dropLabel.ForeColor = mutedFg;
-            fileInfoLabel.ForeColor = textFg;
-            formatLabel.ForeColor = textFg;
+            formatLabel.ForeColor = fg;
+            statusLabel.ForeColor = muted;
 
-            statusFrame.BackColor = borderCol;
-            statusBox.BackColor = inputBg;
-            statusBox.ForeColor = textFg;
+            footerBar.BackColor = bar;
+            footerDivider.BackColor = div;
+            footerLogo.BackColor = bar;
+            footerVerLabel.ForeColor = muted;
+            footerDot.ForeColor = muted;
+            githubLink.LinkColor = link; githubLink.ActiveLinkColor = linkAct; githubLink.VisitedLinkColor = link;
+            websiteLink.LinkColor = link; websiteLink.ActiveLinkColor = linkAct; websiteLink.VisitedLinkColor = link;
 
-            customPathFrame.BackColor = borderCol;
-            customPathBox.BackColor = inputBg;
-            customPathBox.ForeColor = textFg;
+            settingsMenu.Renderer = renderer;
+            queueMenu.Renderer = renderer;
+            menuUninstall.ForeColor = dark ? System.Drawing.Color.FromArgb(245, 135, 135) : System.Drawing.Color.FromArgb(165, 36, 36);
 
-            themeLabel.ForeColor = textFg;
-            languageLabel.ForeColor = textFg;
-            imageFitLabel.ForeColor = textFg;
-            saveLocationLabel.ForeColor = textFg;
-            originalFileLabel.ForeColor = textFg;
-            deleteOriginalCheck.ForeColor = textFg;
-            savedNoteLabel.ForeColor = mutedFg;
-            settingsDivider.BackColor = divider;
-            uninstallHeadingLabel.ForeColor = textFg;
-            uninstallDescLabel.ForeColor = mutedFg;
+            ThemedComboBox[] combos = { formatCombo, qualityCombo, maxSizeCombo };
+            for (int i = 0; i < combos.Length; i++) combos[i].DarkModeEnabled = dark;
 
-            footerBar.BackColor = footerBg;
-            footerDivider.BackColor = footerDivCol;
-            footerBrandLabel.ForeColor = mutedFg;
-            footerDotLabel.ForeColor = mutedFg;
-            githubLink.LinkColor = linkCol;
-            githubLink.ActiveLinkColor = linkActiveCol;
-            githubLink.VisitedLinkColor = linkCol;
-            websiteLink.LinkColor = linkCol;
-            websiteLink.ActiveLinkColor = linkActiveCol;
-            websiteLink.VisitedLinkColor = linkCol;
-
-            ThemedComboBox[] combos = { formatCombo, themeCombo, languageCombo, imageFitCombo, saveLocationCombo };
-            for (int i = 0; i < combos.Length; i++)
-            {
-                combos[i].DarkModeEnabled = dark;
-            }
-
-            ThemedButton[] buttons = { prevButton, nextButton, clearButton, selectButton, convertButton, openFolderButton, browseFolderBtn };
+            ThemedButton[] buttons = { addButton, removeButton, clearButton, openFolderButton, convertButton };
             for (int i = 0; i < buttons.Length; i++)
             {
-                ThemedButton btn = buttons[i];
+                var btn = buttons[i];
                 btn.DarkModeEnabled = dark;
-                if (dark)
-                {
-                    btn.FlatStyle = FlatStyle.Flat;
-                    btn.BackColor = btnBg;
-                    btn.ForeColor = textFg;
-                    btn.FlatAppearance.BorderColor = btnBorder;
-                    btn.FlatAppearance.MouseOverBackColor = System.Drawing.Color.FromArgb(68, 68, 76);
-                    btn.FlatAppearance.MouseDownBackColor = System.Drawing.Color.FromArgb(80, 80, 90);
-                    btn.UseVisualStyleBackColor = false;
-                }
-                else
-                {
-                    btn.FlatStyle = FlatStyle.Standard;
-                    btn.ForeColor = System.Drawing.SystemColors.ControlText;
-                    btn.UseVisualStyleBackColor = true;
-                }
-                btn.Invalidate();
+                btn.BackColor = btnBg;
+                btn.ForeColor = fg;
+                btn.FlatAppearance.BorderColor = btnBorder;
+                btn.FlatAppearance.MouseOverBackColor = btnHover;
+                btn.FlatAppearance.MouseDownBackColor = btnDown;
             }
-
-            uninstallButton.FlatStyle = FlatStyle.Flat;
-            uninstallButton.BackColor = dangerBg;
-            uninstallButton.ForeColor = dangerFg;
-            uninstallButton.FlatAppearance.BorderColor = dangerBorder;
-            uninstallButton.FlatAppearance.MouseOverBackColor = dark
-                ? System.Drawing.Color.FromArgb(148, 50, 50)
-                : System.Drawing.Color.FromArgb(228, 195, 195);
-            uninstallButton.UseVisualStyleBackColor = false;
 
             var oldBg = previewBox.BackgroundImage;
-            previewBox.BackgroundImage = CreateCheckerboard(PreviewSize, PreviewSize, 10, checkLight, checkDark);
-            if (oldBg != null)
-                oldBg.Dispose();
+            previewBox.BackgroundImage = nextChecker;
+            if (oldBg != null) oldBg.Dispose();
 
-            UpdateTabHeaderColors();
-            ApplyTitleBarTheme(dark);
-            ApplyScrollbarTheme(dark);
-            ResumeLayout(true);
+            UpdateFormatOptionStates();
+            Program.ApplyTitleBar(Handle, dark);
+            Program.ApplyScrollbar(queueList.Handle, dark);
+            ResumeLayout(false);
+            Invalidate(true);
+            Update();
         }
 
-        private void ApplyTitleBarTheme(bool dark)
+        private void UpdateFormatOptionStates()
         {
-            if (!IsHandleCreated) return;
-            try
-            {
-                int useDark = dark ? 1 : 0;
-                if (Program.DwmSetWindowAttribute(Handle, 20, ref useDark, sizeof(int)) != 0)
-                    Program.DwmSetWindowAttribute(Handle, 19, ref useDark, sizeof(int));
-            }
-            catch { }
+            string ext = (settings.OutputFormat ?? ".ico").ToLowerInvariant();
+            bool isIco = (ext == ".ico");
+            bool isJpg = (ext == ".jpg" || ext == ".jpeg");
+            var activeFg = settings.DarkMode ? System.Drawing.Color.FromArgb(232, 232, 236) : System.Drawing.Color.FromArgb(28, 28, 32);
+            var mutedFg = settings.DarkMode ? System.Drawing.Color.FromArgb(132, 132, 144) : System.Drawing.Color.FromArgb(128, 132, 140);
+
+            qualityLabel.ForeColor = isJpg ? activeFg : mutedFg;
+            qualityCombo.Enabled = isJpg;
+            qualityCombo.Invalidate();
+            maxSizeLabel.ForeColor = !isIco ? activeFg : mutedFg;
+            maxSizeCombo.Enabled = !isIco;
+            maxSizeCombo.Invalidate();
         }
 
-        private void ApplyScrollbarTheme(bool dark)
-        {
-            string theme = dark ? "DarkMode_Explorer" : "Explorer";
-            try
-            {
-                if (statusBox.IsHandleCreated)
-                    Program.SetWindowTheme(statusBox.Handle, theme, null);
-                if (settingsPanel.IsHandleCreated)
-                    Program.SetWindowTheme(settingsPanel.Handle, theme, null);
-            }
-            catch { }
-        }
-
-        private static Bitmap CreateCheckerboard(int width, int height, int cellSize, System.Drawing.Color lightColor, System.Drawing.Color darkColor)
+        private static Bitmap CreateCheckerboard(int width, int height, int cell, System.Drawing.Color lCol, System.Drawing.Color dCol)
         {
             var bmp = new Bitmap(width, height);
             using (var g = Graphics.FromImage(bmp))
-            using (var light = new SolidBrush(lightColor))
-            using (var dark = new SolidBrush(darkColor))
+            using (var l = new SolidBrush(lCol))
+            using (var d = new SolidBrush(dCol))
             {
-                for (int y = 0; y < height; y += cellSize)
-                {
-                    for (int x = 0; x < width; x += cellSize)
-                    {
-                        bool isLight = (((x / cellSize) + (y / cellSize)) % 2) == 0;
-                        g.FillRectangle(isLight ? light : dark, x, y, cellSize, cellSize);
-                    }
-                }
+                for (int y = 0; y < height; y += cell)
+                    for (int x = 0; x < width; x += cell)
+                        g.FillRectangle((((x / cell) + (y / cell)) % 2) == 0 ? l : d, x, y, cell, cell);
             }
             return bmp;
-        }
-
-        private void OnUninstallClick(object sender, EventArgs e)
-        {
-            string exePath = System.Windows.Forms.Application.ExecutablePath;
-            string appDir = Path.GetDirectoryName(exePath);
-
-            var filesToRemove = new List<string>();
-            filesToRemove.Add(exePath);
-            string progCs = Path.Combine(appDir, "Program.cs");
-            string buildPs1 = Path.Combine(appDir, "build.ps1");
-            string appIco = Path.Combine(appDir, "app.ico");
-            if (File.Exists(progCs)) filesToRemove.Add(progCs);
-            if (File.Exists(buildPs1)) filesToRemove.Add(buildPs1);
-            if (File.Exists(appIco)) filesToRemove.Add(appIco);
-
-            string targetDisplay = filesToRemove.Count > 1 ? appDir : exePath;
-            string msg = string.Format(lang.UninstallConfirmBody, targetDisplay);
-
-            DialogResult answer = System.Windows.Forms.MessageBox.Show(
-                this,
-                msg,
-                lang.UninstallConfirmTitle,
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning,
-                MessageBoxDefaultButton.Button2
-            );
-
-            if (answer != DialogResult.Yes)
-                return;
-
-            try
-            {
-                AppSettings.DeleteRegistryKeys();
-
-                var cmd = new StringBuilder();
-                cmd.Append("/c ping -n 2 127.0.0.1 >nul");
-                for (int i = 0; i < filesToRemove.Count; i++)
-                {
-                    cmd.Append(" & del /f /q \"");
-                    cmd.Append(filesToRemove[i]);
-                    cmd.Append("\"");
-                }
-                cmd.Append(" & rmdir \"");
-                cmd.Append(appDir);
-                cmd.Append("\" 2>nul");
-
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "cmd.exe",
-                    Arguments = cmd.ToString(),
-                    CreateNoWindow = true,
-                    UseShellExecute = false,
-                    WindowStyle = ProcessWindowStyle.Hidden
-                });
-                System.Windows.Forms.Application.Exit();
-            }
-            catch (Exception ex)
-            {
-                System.Windows.Forms.MessageBox.Show(
-                    this,
-                    ex.Message,
-                    lang.UninstallErrorTitle,
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error
-                );
-            }
         }
 
         private void OnDragEnter(object sender, System.Windows.Forms.DragEventArgs e)
         {
             e.Effect = e.Data.GetDataPresent(System.Windows.Forms.DataFormats.FileDrop)
-                ? System.Windows.Forms.DragDropEffects.Copy
-                : System.Windows.Forms.DragDropEffects.None;
+                ? System.Windows.Forms.DragDropEffects.Copy : System.Windows.Forms.DragDropEffects.None;
         }
 
         private void OnDragDrop(object sender, System.Windows.Forms.DragEventArgs e)
         {
-            string[] files = e.Data.GetData(System.Windows.Forms.DataFormats.FileDrop) as string[];
-            if (files != null && files.Length > 0)
-            {
-                SwitchTab(false);
-                QueueFiles(files);
-            }
+            var files = e.Data.GetData(System.Windows.Forms.DataFormats.FileDrop) as string[];
+            if (files != null && files.Length > 0) AddFiles(files);
         }
 
-        private void OnSelectClick(object sender, EventArgs e)
+        private void OnAddClick(object sender, EventArgs e)
         {
             using (var dlg = new OpenFileDialog())
             {
-                dlg.Title = lang.SelectDialogTitle;
+                dlg.Title = lang.SelectTitle;
                 dlg.Multiselect = true;
-                dlg.Filter = string.Format(
-                    "{0}|*.png;*.jpg;*.jpeg;*.webp;*.heic;*.heif;*.bmp;*.gif;*.tif;*.tiff;*.ico;*.avif|{1}|*.*",
-                    lang.FilterImages,
-                    lang.FilterAll
-                );
-                if (dlg.ShowDialog(this) == DialogResult.OK && dlg.FileNames.Length > 0)
-                    QueueFiles(dlg.FileNames);
+                dlg.Filter = string.Format("{0}|*.png;*.jpg;*.jpeg;*.webp;*.heic;*.heif;*.bmp;*.gif;*.tif;*.tiff;*.ico;*.avif|{1}|*.*",
+                    lang.FilterImages, lang.FilterAll);
+                if (dlg.ShowDialog(this) == DialogResult.OK && dlg.FileNames.Length > 0) AddFiles(dlg.FileNames);
             }
         }
 
-        private void OnOpenFolderClick(object sender, EventArgs e)
+        private void AddFiles(string[] paths)
         {
-            string target = lastOutputFolder;
-            if (string.IsNullOrEmpty(target) && settings.UseCustomOutputDir)
-                target = settings.CustomOutputDir;
-
-            if (!string.IsNullOrEmpty(target) && Directory.Exists(target))
-                Process.Start("explorer.exe", "\"" + target + "\"");
-        }
-
-        private void QueueFiles(string[] paths)
-        {
-            var errors = new List<string>();
-            int added = 0;
-
-            foreach (string rawPath in paths)
+            int added = 0, failed = 0;
+            string lastErr = null;
+            foreach (string raw in paths)
             {
-                if (!File.Exists(rawPath))
-                {
-                    errors.Add(lang.SkippedNotFile + rawPath);
-                    continue;
-                }
-
-                string fullPath = Path.GetFullPath(rawPath);
-                if (pendingFiles.Contains(fullPath))
-                    continue;
-
+                if (!File.Exists(raw)) continue;
+                string full = Path.GetFullPath(raw);
+                bool exists = false;
+                for (int i = 0; i < queue.Count; i++)
+                    if (string.Equals(queue[i].Key, full, StringComparison.OrdinalIgnoreCase)) { exists = true; break; }
+                if (exists) continue;
                 try
                 {
-                    BitmapSource bmp = ImageConverterCore.LoadBitmap(fullPath);
-                    previewCache[fullPath] = bmp;
-                    pendingFiles.Add(fullPath);
+                    var fi = new FileInfo(full);
+                    var bmp = ImageConverterCore.LoadBitmap(full);
+                    var item = new QueueItem { Key = full, FilePath = full, DisplayName = fi.Name, SourceBytes = fi.Length, PixelWidth = bmp.PixelWidth, PixelHeight = bmp.PixelHeight, Bitmap = bmp };
+                    queue.Add(item);
+                    queueList.Items.Add(item);
                     added++;
                 }
-                catch (Exception ex)
-                {
-                    errors.Add(string.Format(lang.LoadError, Path.GetFileName(fullPath), ex.Message));
-                }
+                catch (Exception ex) { failed++; lastErr = Path.GetFileName(full) + ": " + ex.Message; }
             }
-
-            if (pendingFiles.Count > 0 && currentIndex < 0)
-                currentIndex = 0;
-            else if (added > 0)
-                currentIndex = pendingFiles.Count - added;
-
+            if (added > 0 && queueList.SelectedIndex < 0) queueList.SelectedIndex = 0;
+            else if (added > 0) queueList.SelectedIndex = queue.Count - 1;
+            if (failed > 0 && lastErr != null) SetStatus(lastErr);
+            else if (queue.Count > 0) SetStatus(string.Format(lang.QueueCount, queue.Count));
             UpdateControls();
             RefreshPreview();
-
-            var log = new List<string>();
-            if (pendingFiles.Count > 0)
-                log.Add(string.Format(lang.QueuedStatus, pendingFiles.Count));
-            log.AddRange(errors);
-            if (log.Count > 0)
-            {
-                statusHasCustomLog = true;
-                statusBox.Text = string.Join("\r\n", log.ToArray());
-            }
         }
 
-        private void ShowIndex(int index)
+        private void RemoveSelected()
         {
-            currentIndex = pendingFiles.Count == 0
-                ? -1
-                : Math.Max(0, Math.Min(pendingFiles.Count - 1, index));
+            int idx = queueList.SelectedIndex;
+            if (idx < 0 || idx >= queue.Count) return;
+            queue.RemoveAt(idx);
+            queueList.Items.RemoveAt(idx);
+            if (queue.Count > 0) queueList.SelectedIndex = Math.Min(idx, queue.Count - 1);
             UpdateControls();
             RefreshPreview();
+            SetStatus(queue.Count > 0 ? string.Format(lang.QueueCount, queue.Count) : lang.Ready);
         }
 
         private void ClearQueue()
         {
-            pendingFiles.Clear();
-            previewCache.Clear();
-            currentIndex = -1;
+            queue.Clear();
+            queueList.Items.Clear();
             UpdateControls();
             RefreshPreview();
-            statusHasCustomLog = true;
-            statusBox.Text = lang.QueueCleared;
+            SetStatus(lang.QueueCleared);
+        }
+
+        private void SetStatus(string text)
+        {
+            hasCustomStatus = true;
+            statusLabel.Text = text;
+            tip.SetToolTip(statusLabel, text);
         }
 
         private void UpdateControls()
         {
-            int count = pendingFiles.Count;
-            convertButton.Enabled = count > 0;
-            clearButton.Enabled = count > 0;
-            prevButton.Enabled = count > 1 && currentIndex > 0;
-            nextButton.Enabled = count > 1 && currentIndex < count - 1;
-            if (settings.DeleteOriginal)
-            {
-                convertButton.Text = count > 1
-                    ? string.Format(lang.ConvertDeleteCount, count)
-                    : lang.ConvertDelete;
-            }
-            else
-            {
-                convertButton.Text = count > 1
-                    ? string.Format(lang.ConvertKeepCount, count)
-                    : lang.ConvertKeep;
-            }
+            int count = queue.Count;
+            bool has = count > 0;
+            queueEmptyLabel.Visible = !has;
+            queueList.Visible = has;
+            convertButton.Enabled = has;
+            removeButton.Enabled = has && queueList.SelectedIndex >= 0;
+            clearButton.Enabled = has;
+            convertButton.Text = settings.DeleteOriginal
+                ? (count > 1 ? string.Format(lang.ConvertDeleteCount, count) : lang.ConvertDelete)
+                : (count > 1 ? string.Format(lang.ConvertKeepCount, count) : lang.ConvertKeep);
             if (!string.IsNullOrEmpty(lastOutputFolder) || (settings.UseCustomOutputDir && Directory.Exists(settings.CustomOutputDir)))
                 openFolderButton.Enabled = true;
+            convertButton.Invalidate();
+            removeButton.Invalidate();
+            clearButton.Invalidate();
         }
 
         private void DisposePreviewImage()
         {
-            if (previewBox.Image != null)
-            {
-                var old = previewBox.Image;
-                previewBox.Image = null;
-                old.Dispose();
-            }
+            if (previewBox.Image != null) { var old = previewBox.Image; previewBox.Image = null; old.Dispose(); }
         }
 
         private void RefreshPreview()
         {
             DisposePreviewImage();
-
-            if (currentIndex < 0 || currentIndex >= pendingFiles.Count)
+            int idx = queueList.SelectedIndex;
+            if (idx < 0 || idx >= queue.Count)
             {
-                fileInfoLabel.Text = lang.NoImage;
+                previewMetaLabel.Text = lang.NoImage;
+                removeButton.Enabled = false;
+                removeButton.Invalidate();
                 return;
             }
-
-            string path = pendingFiles[currentIndex];
-            BitmapSource source;
-            if (!previewCache.TryGetValue(path, out source))
-            {
-                fileInfoLabel.Text = Path.GetFileName(path);
-                return;
-            }
-
+            removeButton.Enabled = true;
+            menuOpenLoc.Enabled = queue[idx].FilePath != null;
+            removeButton.Invalidate();
+            var item = queue[idx];
             try
             {
                 string ext = (settings.OutputFormat ?? ".ico").ToLowerInvariant();
                 bool isIco = (ext == ".ico");
-                bool flattenWhite = (ext == ".jpg" || ext == ".bmp");
-
-                byte[] pngBytes = ImageConverterCore.RenderPreviewPng(
-                    source,
-                    PreviewSize - 4,
-                    isIco && settings.CropToSquare,
-                    flattenWhite
-                );
-                using (var ms = new MemoryStream(pngBytes))
-                using (var temp = new Bitmap(ms))
-                {
-                    previewBox.Image = new Bitmap(temp);
-                }
-
-                string destText = settings.UseCustomOutputDir
-                    ? (string.IsNullOrEmpty(settings.CustomOutputDir) ? lang.DestCustomMissing : Path.GetFileName(settings.CustomOutputDir.TrimEnd(Path.DirectorySeparatorChar)))
-                    : lang.DestSame;
-                if (string.IsNullOrEmpty(destText))
-                    destText = settings.CustomOutputDir;
-
-                string indexText = pendingFiles.Count > 1
-                    ? string.Format(" [{0}/{1}]", currentIndex + 1, pendingFiles.Count)
-                    : "";
-                string detailText = isIco
-                    ? string.Format("16-256, {0}", settings.CropToSquare ? lang.ModeCrop : lang.ModeFit)
-                    : string.Format("{0}x{1}", source.PixelWidth, source.PixelHeight);
-
-                fileInfoLabel.Text = string.Format(
-                    "{0}{1}\r\n{2}x{3} -> {4} ({5})  |  {6}",
-                    Path.GetFileName(path),
-                    indexText,
-                    source.PixelWidth,
-                    source.PixelHeight,
-                    ext.ToUpperInvariant(),
-                    detailText,
-                    destText
-                );
+                bool flat = (ext == ".jpg" || ext == ".bmp");
+                byte[] png = ImageConverterCore.RenderPreviewPng(item.Bitmap, PreviewSize - 4, isIco && settings.CropIco, flat);
+                using (var ms = new MemoryStream(png))
+                using (var tmp = new Bitmap(ms))
+                    previewBox.Image = new Bitmap(tmp);
+                previewMetaLabel.Text = string.Format("{0}x{1} · {2}", item.PixelWidth, item.PixelHeight, FormatBytes(item.SourceBytes));
             }
-            catch (Exception ex)
-            {
-                fileInfoLabel.Text = lang.PreviewError + ex.Message;
-            }
+            catch { previewMetaLabel.Text = item.DisplayName; }
+        }
+
+        private void OnOpenFolderClick(object sender, EventArgs e)
+        {
+            string target = lastOutputFolder;
+            if (string.IsNullOrEmpty(target) && settings.UseCustomOutputDir) target = settings.CustomOutputDir;
+            if (!string.IsNullOrEmpty(target) && Directory.Exists(target))
+                Process.Start("explorer.exe", "\"" + target + "\"");
         }
 
         private void OnConvertClick(object sender, EventArgs e)
         {
-            if (pendingFiles.Count == 0)
-                return;
+            if (queue.Count == 0) return;
+            bool hasClip = false, hasFile = false;
+            for (int i = 0; i < queue.Count; i++)
+            {
+                if (queue[i].FilePath == null) hasClip = true;
+                else hasFile = true;
+            }
 
             string targetFolder = null;
-            if (settings.UseCustomOutputDir)
+            if (settings.UseCustomOutputDir || hasClip)
             {
-                if (string.IsNullOrEmpty(settings.CustomOutputDir) || !Directory.Exists(settings.CustomOutputDir))
+                if (settings.UseCustomOutputDir && !string.IsNullOrEmpty(settings.CustomOutputDir) && Directory.Exists(settings.CustomOutputDir))
+                    targetFolder = settings.CustomOutputDir;
+                else
                 {
-                    using (var fbd = new FolderBrowserDialog())
+                    using (var fbd = new FolderBrowserDialog { Description = lang.FolderPickerDesc })
                     {
-                        fbd.Description = lang.FolderPickerDesc;
-                        if (fbd.ShowDialog(this) != DialogResult.OK)
-                            return;
-                        settings.CustomOutputDir = fbd.SelectedPath;
-                        settings.Save();
-                        UpdateOutputPathControls();
+                        if (fbd.ShowDialog(this) != DialogResult.OK) return;
+                        targetFolder = fbd.SelectedPath;
+                        if (settings.UseCustomOutputDir) { settings.CustomOutputDir = targetFolder; settings.Save(); UpdateSettingsMenuChecks(); }
                     }
                 }
-                targetFolder = settings.CustomOutputDir;
             }
 
             string ext = (settings.OutputFormat ?? ".ico").ToLowerInvariant();
-            string confirmMsg = BuildConfirmationMessage(pendingFiles, targetFolder, ext);
-            DialogResult answer = System.Windows.Forms.MessageBox.Show(
-                this,
-                confirmMsg,
-                lang.ConfirmTitle,
-                MessageBoxButtons.YesNo,
-                settings.DeleteOriginal ? MessageBoxIcon.Warning : MessageBoxIcon.Question,
-                settings.DeleteOriginal ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1
-            );
+            bool deleteOrig = settings.DeleteOriginal && hasFile;
 
-            if (answer != DialogResult.Yes)
-                return;
-
-            bool cropToSquare = settings.CropToSquare;
-            bool deleteOrig = settings.DeleteOriginal;
-            var lines = new List<string>();
-            var failed = new List<string>();
-            int okCount = 0;
-
-            Cursor = System.Windows.Forms.Cursors.WaitCursor;
-            try
-            {
-                foreach (string inputPath in pendingFiles)
-                {
-                    try
-                    {
-                        if (!File.Exists(inputPath))
-                            throw new FileNotFoundException("Original file no longer exists.", inputPath);
-
-                        string outDir = targetFolder ?? Path.GetDirectoryName(inputPath);
-                        string baseName = Path.GetFileNameWithoutExtension(inputPath);
-                        string outPath = Path.Combine(outDir, baseName + ext);
-
-                        if (string.Equals(Path.GetFullPath(outPath), Path.GetFullPath(inputPath), StringComparison.OrdinalIgnoreCase))
-                            outPath = Path.Combine(outDir, baseName + "_converted" + ext);
-
-                        BitmapSource cached;
-                        if (!previewCache.TryGetValue(inputPath, out cached))
-                            cached = ImageConverterCore.LoadBitmap(inputPath);
-
-                        ImageConverterCore.SaveBitmapAs(cached, outPath, ext, IconSizes, cropToSquare);
-
-                        var fi = new FileInfo(outPath);
-                        if (!fi.Exists || fi.Length <= 0)
-                            throw new IOException("Generated output file is missing or empty.");
-
-                        previewCache.Remove(inputPath);
-
-                        if (deleteOrig)
-                        {
-                            FileSystem.DeleteFile(
-                                inputPath,
-                                UIOption.OnlyErrorDialogs,
-                                RecycleOption.SendToRecycleBin
-                            );
-                            lines.Add(string.Format(lang.ConvertedItemDelete, Path.GetFileName(outPath)));
-                        }
-                        else
-                        {
-                            lines.Add(string.Format(lang.ConvertedItemKeep, Path.GetFileName(outPath)));
-                        }
-
-                        lastOutputFolder = outDir;
-                        okCount++;
-                    }
-                    catch (Exception ex)
-                    {
-                        failed.Add(inputPath);
-                        lines.Add(string.Format(lang.ErrorPrefix, Path.GetFileName(inputPath), ex.Message, lang.OriginalKept));
-                    }
-                }
-            }
-            finally
-            {
-                Cursor = System.Windows.Forms.Cursors.Default;
-            }
-
-            pendingFiles.Clear();
-            pendingFiles.AddRange(failed);
-            currentIndex = pendingFiles.Count > 0 ? 0 : -1;
-
-            if (okCount > 0)
-            {
-                openFolderButton.Enabled = true;
-                lines.Insert(0, string.Format(
-                    deleteOrig ? lang.ConvertedSummaryDelete : lang.ConvertedSummaryKeep,
-                    okCount,
-                    ext.ToUpperInvariant()
-                ));
-            }
-
-            statusHasCustomLog = true;
-            UpdateControls();
-            RefreshPreview();
-            statusBox.Text = string.Join("\r\n", lines.ToArray());
-        }
-
-        private string BuildConfirmationMessage(List<string> files, string targetFolder, string ext)
-        {
             var sb = new StringBuilder();
-            bool del = settings.DeleteOriginal;
-            if (files.Count == 1)
+            if (queue.Count == 1)
             {
-                string inputPath = files[0];
-                string outDir = targetFolder ?? Path.GetDirectoryName(inputPath);
-                string baseName = Path.GetFileNameWithoutExtension(inputPath);
-                string outPath = Path.Combine(outDir, baseName + ext);
-                if (string.Equals(Path.GetFullPath(outPath), Path.GetFullPath(inputPath), StringComparison.OrdinalIgnoreCase))
-                    outPath = Path.Combine(outDir, baseName + "_converted" + ext);
-
-                sb.AppendLine(string.Format(del ? lang.ConfirmSingleDelete : lang.ConfirmSingleKeep, ext.ToUpperInvariant()));
-                sb.AppendLine();
-                sb.AppendLine(lang.ConfirmOriginalLabel + Path.GetFileName(inputPath));
-                sb.AppendLine(lang.ConfirmOutputLabel + outPath);
+                var item = queue[0];
+                string od = targetFolder ?? Path.GetDirectoryName(item.FilePath);
+                string bn = Path.GetFileNameWithoutExtension(item.DisplayName);
+                string op = Path.Combine(od, bn + ext);
+                if (item.FilePath != null && string.Equals(Path.GetFullPath(op), Path.GetFullPath(item.FilePath), StringComparison.OrdinalIgnoreCase))
+                    op = Path.Combine(od, bn + "_converted" + ext);
+                sb.AppendLine(string.Format(deleteOrig ? lang.ConfirmSingleDelete : lang.ConfirmSingleKeep, ext.ToUpperInvariant()));
+                sb.AppendLine().AppendLine(lang.ConfirmSource + item.DisplayName).AppendLine(lang.ConfirmOutput + op);
             }
             else
             {
-                sb.AppendLine(string.Format(del ? lang.ConfirmMultiDelete : lang.ConfirmMultiKeep, files.Count, ext.ToUpperInvariant()));
-                sb.AppendLine();
-                int show = Math.Min(5, files.Count);
-                for (int i = 0; i < show; i++)
-                    sb.AppendLine("- " + Path.GetFileName(files[i]));
-                if (files.Count > show)
-                    sb.AppendLine(string.Format(lang.ConfirmMore, files.Count - show));
+                sb.AppendLine(string.Format(deleteOrig ? lang.ConfirmMultiDelete : lang.ConfirmMultiKeep, queue.Count, ext.ToUpperInvariant())).AppendLine();
+                int show = Math.Min(5, queue.Count);
+                for (int i = 0; i < show; i++) sb.AppendLine("- " + queue[i].DisplayName);
+                if (queue.Count > show) sb.AppendLine(string.Format(lang.ConfirmMore, queue.Count - show));
             }
-            sb.AppendLine();
-            sb.Append(del ? lang.ConfirmRecycleNote : lang.ConfirmKeepNote);
-            return sb.ToString();
+            sb.AppendLine().Append(deleteOrig ? lang.ConfirmRecycleNote : lang.ConfirmKeepNote);
+
+            if (System.Windows.Forms.MessageBox.Show(this, sb.ToString(), lang.ConfirmTitle, MessageBoxButtons.YesNo,
+                deleteOrig ? MessageBoxIcon.Warning : MessageBoxIcon.Question,
+                deleteOrig ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1) != DialogResult.Yes) return;
+
+            var remaining = new List<QueueItem>();
+            int ok = 0, fail = 0;
+            long inB = 0, outB = 0;
+            string lastErr = null;
+
+            progressBar.Minimum = 0; progressBar.Maximum = queue.Count; progressBar.Value = 0; progressBar.Visible = true;
+            Cursor = System.Windows.Forms.Cursors.WaitCursor;
+            try
+            {
+                int[] icoSizes = settings.GetIcoSizes();
+                for (int i = 0; i < queue.Count; i++)
+                {
+                    var item = queue[i];
+                    try
+                    {
+                        string od = targetFolder ?? Path.GetDirectoryName(item.FilePath);
+                        string bn = Path.GetFileNameWithoutExtension(item.DisplayName);
+                        string op = Path.Combine(od, bn + ext);
+                        if (item.FilePath != null && string.Equals(Path.GetFullPath(op), Path.GetFullPath(item.FilePath), StringComparison.OrdinalIgnoreCase))
+                            op = Path.Combine(od, bn + "_converted" + ext);
+
+                        ImageConverterCore.SaveBitmapAs(item.Bitmap, op, ext, icoSizes, settings.CropIco, settings.JpegQuality, settings.ResizeMax);
+                        var fi = new FileInfo(op);
+                        if (!fi.Exists || fi.Length <= 0) throw new IOException("Empty output.");
+                        inB += item.SourceBytes; outB += fi.Length;
+                        if (settings.DeleteOriginal && item.FilePath != null && File.Exists(item.FilePath))
+                            FileSystem.DeleteFile(item.FilePath, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+                        lastOutputFolder = od;
+                        ok++;
+                    }
+                    catch (Exception ex) { fail++; lastErr = ex.Message; remaining.Add(item); }
+                    progressBar.Value = i + 1;
+                    System.Windows.Forms.Application.DoEvents();
+                }
+            }
+            finally { Cursor = System.Windows.Forms.Cursors.Default; progressBar.Visible = false; }
+
+            queue.Clear(); queueList.Items.Clear();
+            for (int i = 0; i < remaining.Count; i++) { queue.Add(remaining[i]); queueList.Items.Add(remaining[i]); }
+            if (queue.Count > 0) queueList.SelectedIndex = 0;
+
+            if (fail > 0) SetStatus(string.Format(lang.DoneWithErrors, ok, fail) + (lastErr != null ? " - " + lastErr : ""));
+            else if (ok > 0) SetStatus(string.Format(lang.DoneSummary, ok, ext.ToUpperInvariant(), FormatBytes(inB), FormatBytes(outB)));
+            UpdateControls();
+            RefreshPreview();
+        }
+
+        private static string FormatBytes(long b)
+        {
+            if (b < 1024) return b + " B";
+            if (b < 1048576) return (b / 1024.0).ToString("0.#") + " KB";
+            return (b / 1048576.0).ToString("0.##") + " MB";
         }
     }
 
     public static class ImageConverterCore
     {
-        public static void ConvertFile(string inputPath, string outputPath, string ext, int[] iconSizes, bool cropIcoToSquare)
+        public static BitmapSource LoadBitmap(string path)
         {
-            BitmapSource source = LoadBitmap(inputPath);
-            SaveBitmapAs(source, outputPath, ext, iconSizes, cropIcoToSquare);
+            using (var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                return DecodeStream(s, string.Equals(Path.GetExtension(path), ".ico", StringComparison.OrdinalIgnoreCase));
         }
 
-        public static void SaveBitmapAs(BitmapSource source, string outputPath, string ext, int[] iconSizes, bool cropIcoToSquare)
+        public static BitmapSource LoadBitmapFromBytes(byte[] data)
+        {
+            using (var ms = new MemoryStream(data)) return DecodeStream(ms, false);
+        }
+
+        private static BitmapSource DecodeStream(Stream s, bool pickLargestIco)
+        {
+            var dec = BitmapDecoder.Create(s, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            BitmapFrame best = dec.Frames[0];
+            if (dec.Frames.Count > 1 && pickLargestIco)
+            {
+                int area = best.PixelWidth * best.PixelHeight;
+                for (int i = 1; i < dec.Frames.Count; i++)
+                {
+                    int a = dec.Frames[i].PixelWidth * dec.Frames[i].PixelHeight;
+                    if (a > area) { best = dec.Frames[i]; area = a; }
+                }
+            }
+            BitmapSource res = ApplyExif(best);
+            if (res.Format != PixelFormats.Pbgra32)
+            {
+                var c = new FormatConvertedBitmap(res, PixelFormats.Pbgra32, null, 0);
+                c.Freeze();
+                return c;
+            }
+            res.Freeze();
+            return res;
+        }
+
+        public static void SaveBitmapAs(BitmapSource src, string outPath, string ext, int[] icoSizes, bool cropIco, int jpgQuality, int maxDim)
         {
             string fmt = (ext ?? ".ico").ToLowerInvariant();
-            if (fmt == ".ico")
-            {
-                SaveBitmapToIco(source, outputPath, iconSizes, cropIcoToSquare);
-                return;
-            }
+            if (fmt == ".ico") { SaveIco(src, outPath, icoSizes, cropIco); return; }
 
-            BitmapEncoder encoder;
-            BitmapSource toEncode = source;
-
+            BitmapSource target = ResizeIfNeeded(src, maxDim);
+            BitmapEncoder enc;
             switch (fmt)
             {
-                case ".png":
-                    encoder = new PngBitmapEncoder();
-                    break;
+                case ".png": enc = new PngBitmapEncoder(); break;
                 case ".jpg":
                 case ".jpeg":
-                    toEncode = FlattenOnWhite(source);
-                    var jpg = new JpegBitmapEncoder();
-                    jpg.QualityLevel = 92;
-                    encoder = jpg;
+                    target = FlattenOnWhite(target);
+                    var j = new JpegBitmapEncoder();
+                    j.QualityLevel = Math.Max(10, Math.Min(100, jpgQuality));
+                    enc = j;
                     break;
-                case ".bmp":
-                    toEncode = FlattenOnWhite(source);
-                    encoder = new BmpBitmapEncoder();
-                    break;
+                case ".bmp": target = FlattenOnWhite(target); enc = new BmpBitmapEncoder(); break;
                 case ".tif":
-                case ".tiff":
-                    encoder = new TiffBitmapEncoder();
-                    break;
-                case ".gif":
-                    encoder = new GifBitmapEncoder();
-                    break;
-                default:
-                    throw new NotSupportedException("Unsupported output format: " + fmt);
+                case ".tiff": enc = new TiffBitmapEncoder(); break;
+                case ".gif": enc = new GifBitmapEncoder(); break;
+                default: throw new NotSupportedException("Unsupported format: " + fmt);
             }
-
-            encoder.Frames.Add(BitmapFrame.Create(toEncode));
-            using (var fs = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                encoder.Save(fs);
-            }
+            enc.Frames.Add(BitmapFrame.Create(target));
+            using (var fs = new FileStream(outPath, FileMode.Create, FileAccess.Write, FileShare.None)) enc.Save(fs);
         }
 
-        private static BitmapSource FlattenOnWhite(BitmapSource source)
+        private static BitmapSource ResizeIfNeeded(BitmapSource src, int maxDim)
         {
-            int w = source.PixelWidth;
-            int h = source.PixelHeight;
-            var visual = new DrawingVisual();
-            using (var ctx = visual.RenderOpen())
+            if (maxDim <= 0) return src;
+            int w = src.PixelWidth, h = src.PixelHeight;
+            if (w <= maxDim && h <= maxDim) return src;
+            double sc = (double)maxDim / Math.Max(w, h);
+            int nw = Math.Max(1, (int)Math.Round(w * sc)), nh = Math.Max(1, (int)Math.Round(h * sc));
+            var v = new DrawingVisual();
+            RenderOptions.SetBitmapScalingMode(v, BitmapScalingMode.HighQuality);
+            using (var ctx = v.RenderOpen()) ctx.DrawImage(src, new Rect(0, 0, nw, nh));
+            var rtb = new RenderTargetBitmap(nw, nh, 96, 96, PixelFormats.Pbgra32);
+            rtb.Render(v); rtb.Freeze();
+            return rtb;
+        }
+
+        private static BitmapSource FlattenOnWhite(BitmapSource src)
+        {
+            var v = new DrawingVisual();
+            using (var ctx = v.RenderOpen())
             {
-                ctx.DrawRectangle(System.Windows.Media.Brushes.White, null, new Rect(0, 0, w, h));
-                ctx.DrawImage(source, new Rect(0, 0, w, h));
+                ctx.DrawRectangle(System.Windows.Media.Brushes.White, null, new Rect(0, 0, src.PixelWidth, src.PixelHeight));
+                ctx.DrawImage(src, new Rect(0, 0, src.PixelWidth, src.PixelHeight));
             }
-            var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
-            rtb.Render(visual);
-            rtb.Freeze();
+            var rtb = new RenderTargetBitmap(src.PixelWidth, src.PixelHeight, 96, 96, PixelFormats.Pbgra32);
+            rtb.Render(v); rtb.Freeze();
             var bgr = new FormatConvertedBitmap(rtb, PixelFormats.Bgr32, null, 0);
             bgr.Freeze();
             return bgr;
         }
 
-        public static void SaveBitmapToIco(BitmapSource source, string outputPath, int[] sizes, bool cropToSquare)
+        private static void SaveIco(BitmapSource src, string outPath, int[] sizes, bool crop)
         {
-            var pngFrames = new List<byte[]>(sizes.Length);
-            foreach (int size in sizes)
-                pngFrames.Add(RenderPreviewPng(source, size, cropToSquare, false));
-
-            using (var fs = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            var frames = new List<byte[]>(sizes.Length);
+            for (int i = 0; i < sizes.Length; i++) frames.Add(RenderPreviewPng(src, sizes[i], crop, false));
+            using (var fs = new FileStream(outPath, FileMode.Create, FileAccess.Write, FileShare.None))
             using (var bw = new BinaryWriter(fs))
             {
-                bw.Write((ushort)0);
-                bw.Write((ushort)1);
-                bw.Write((ushort)sizes.Length);
-
-                int offset = 6 + (16 * sizes.Length);
+                bw.Write((ushort)0); bw.Write((ushort)1); bw.Write((ushort)sizes.Length);
+                int off = 6 + 16 * sizes.Length;
                 for (int i = 0; i < sizes.Length; i++)
                 {
-                    int s = sizes[i];
-                    byte dim = s >= 256 ? (byte)0 : (byte)s;
-                    byte[] data = pngFrames[i];
-                    bw.Write(dim);
-                    bw.Write(dim);
-                    bw.Write((byte)0);
-                    bw.Write((byte)0);
-                    bw.Write((ushort)1);
-                    bw.Write((ushort)32);
-                    bw.Write((uint)data.Length);
-                    bw.Write((uint)offset);
-                    offset += data.Length;
+                    byte d = sizes[i] >= 256 ? (byte)0 : (byte)sizes[i];
+                    bw.Write(d); bw.Write(d); bw.Write((byte)0); bw.Write((byte)0);
+                    bw.Write((ushort)1); bw.Write((ushort)32);
+                    bw.Write((uint)frames[i].Length); bw.Write((uint)off);
+                    off += frames[i].Length;
                 }
-                for (int i = 0; i < pngFrames.Count; i++)
-                    bw.Write(pngFrames[i]);
+                for (int i = 0; i < frames.Count; i++) bw.Write(frames[i]);
             }
         }
 
-        public static BitmapSource LoadBitmap(string path)
-        {
-            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-            {
-                var decoder = BitmapDecoder.Create(
-                    stream,
-                    BitmapCreateOptions.PreservePixelFormat,
-                    BitmapCacheOption.OnLoad
-                );
-
-                BitmapFrame bestFrame = decoder.Frames[0];
-                if (decoder.Frames.Count > 1 && string.Equals(Path.GetExtension(path), ".ico", StringComparison.OrdinalIgnoreCase))
-                {
-                    int bestArea = bestFrame.PixelWidth * bestFrame.PixelHeight;
-                    for (int i = 1; i < decoder.Frames.Count; i++)
-                    {
-                        var f = decoder.Frames[i];
-                        int area = f.PixelWidth * f.PixelHeight;
-                        if (area > bestArea)
-                        {
-                            bestFrame = f;
-                            bestArea = area;
-                        }
-                    }
-                }
-
-                BitmapSource result = ApplyExifOrientation(bestFrame);
-                if (result.Format != PixelFormats.Pbgra32)
-                {
-                    var converted = new FormatConvertedBitmap(result, PixelFormats.Pbgra32, null, 0);
-                    converted.Freeze();
-                    result = converted;
-                }
-                else
-                {
-                    result.Freeze();
-                }
-
-                return result;
-            }
-        }
-
-        private static BitmapSource ApplyExifOrientation(BitmapFrame frame)
+        private static BitmapSource ApplyExif(BitmapFrame f)
         {
             try
             {
-                var meta = frame.Metadata as BitmapMetadata;
-                if (meta != null && meta.ContainsQuery("/app1/ifd/{ushort=274}"))
+                var m = f.Metadata as BitmapMetadata;
+                if (m != null && m.ContainsQuery("/app1/ifd/{ushort=274}"))
                 {
-                    object val = meta.GetQuery("/app1/ifd/{ushort=274}");
-                    if (val is ushort)
+                    object v = m.GetQuery("/app1/ifd/{ushort=274}");
+                    if (v is ushort)
                     {
-                        ushort orientation = (ushort)val;
-                        Transform transform = null;
-                        switch (orientation)
+                        Transform t = null;
+                        switch ((ushort)v)
                         {
-                            case 2: transform = new ScaleTransform(-1, 1); break;
-                            case 3: transform = new RotateTransform(180); break;
-                            case 4: transform = new ScaleTransform(1, -1); break;
-                            case 5:
-                                var g5 = new TransformGroup();
-                                g5.Children.Add(new RotateTransform(90));
-                                g5.Children.Add(new ScaleTransform(-1, 1));
-                                transform = g5;
-                                break;
-                            case 6: transform = new RotateTransform(90); break;
-                            case 7:
-                                var g7 = new TransformGroup();
-                                g7.Children.Add(new RotateTransform(90));
-                                g7.Children.Add(new ScaleTransform(1, -1));
-                                transform = g7;
-                                break;
-                            case 8: transform = new RotateTransform(270); break;
+                            case 2: t = new ScaleTransform(-1, 1); break;
+                            case 3: t = new RotateTransform(180); break;
+                            case 4: t = new ScaleTransform(1, -1); break;
+                            case 5: var g5 = new TransformGroup(); g5.Children.Add(new RotateTransform(90)); g5.Children.Add(new ScaleTransform(-1, 1)); t = g5; break;
+                            case 6: t = new RotateTransform(90); break;
+                            case 7: var g7 = new TransformGroup(); g7.Children.Add(new RotateTransform(90)); g7.Children.Add(new ScaleTransform(1, -1)); t = g7; break;
+                            case 8: t = new RotateTransform(270); break;
                         }
-
-                        if (transform != null)
-                        {
-                            var tb = new TransformedBitmap(frame, transform);
-                            tb.Freeze();
-                            return tb;
-                        }
+                        if (t != null) { var tb = new TransformedBitmap(f, t); tb.Freeze(); return tb; }
                     }
                 }
             }
             catch { }
-            return frame;
+            return f;
         }
 
-        public static byte[] RenderPreviewPng(BitmapSource source, int targetSize, bool cropToSquare, bool flattenWhite)
+        public static byte[] RenderPreviewPng(BitmapSource src, int size, bool crop, bool flat)
         {
-            int srcW = source.PixelWidth;
-            int srcH = source.PixelHeight;
-            if (srcW <= 0 || srcH <= 0)
-                throw new InvalidOperationException("Invalid image dimensions.");
-
-            var visual = new DrawingVisual();
-            RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
-
-            using (var ctx = visual.RenderOpen())
+            int w = src.PixelWidth, h = src.PixelHeight;
+            var v = new DrawingVisual();
+            RenderOptions.SetBitmapScalingMode(v, BitmapScalingMode.HighQuality);
+            using (var ctx = v.RenderOpen())
             {
-                if (cropToSquare)
-                {
-                    double scale = Math.Max((double)targetSize / srcW, (double)targetSize / srcH);
-                    double drawW = srcW * scale;
-                    double drawH = srcH * scale;
-                    double x = (targetSize - drawW) / 2.0;
-                    double y = (targetSize - drawH) / 2.0;
-                    ctx.PushClip(new RectangleGeometry(new Rect(0, 0, targetSize, targetSize)));
-                    if (flattenWhite)
-                        ctx.DrawRectangle(System.Windows.Media.Brushes.White, null, new Rect(0, 0, targetSize, targetSize));
-                    ctx.DrawImage(source, new Rect(x, y, drawW, drawH));
-                    ctx.Pop();
-                }
-                else
-                {
-                    double scale = Math.Min((double)targetSize / srcW, (double)targetSize / srcH);
-                    double drawW = srcW * scale;
-                    double drawH = srcH * scale;
-                    double x = (targetSize - drawW) / 2.0;
-                    double y = (targetSize - drawH) / 2.0;
-                    if (flattenWhite)
-                        ctx.DrawRectangle(System.Windows.Media.Brushes.White, null, new Rect(x, y, drawW, drawH));
-                    ctx.DrawImage(source, new Rect(x, y, drawW, drawH));
-                }
+                double sc = crop ? Math.Max((double)size / w, (double)size / h) : Math.Min((double)size / w, (double)size / h);
+                double dw = w * sc, dh = h * sc;
+                double x = (size - dw) / 2.0, y = (size - dh) / 2.0;
+                if (crop) ctx.PushClip(new RectangleGeometry(new Rect(0, 0, size, size)));
+                if (flat) ctx.DrawRectangle(System.Windows.Media.Brushes.White, null, new Rect(0, 0, size, size));
+                ctx.DrawImage(src, new Rect(x, y, dw, dh));
+                if (crop) ctx.Pop();
             }
-
-            var rtb = new RenderTargetBitmap(targetSize, targetSize, 96, 96, PixelFormats.Pbgra32);
-            rtb.Render(visual);
-            rtb.Freeze();
-
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(rtb));
-
-            using (var ms = new MemoryStream())
-            {
-                encoder.Save(ms);
-                return ms.ToArray();
-            }
+            var rtb = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
+            rtb.Render(v); rtb.Freeze();
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(rtb));
+            using (var ms = new MemoryStream()) { enc.Save(ms); return ms.ToArray(); }
         }
     }
 }
